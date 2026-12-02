@@ -11,7 +11,7 @@ public struct Config: Codable, Equatable, Sendable {
   }
 
   public struct ASR: Codable, Equatable, Sendable {
-    public enum Provider: String, Codable, Sendable { case openai, local }
+    public enum Provider: String, Codable, Sendable, CaseIterable { case openai, google, local }
 
     /// OpenAI realtime transcription (see RealtimeTranscription.swift).
     public struct OpenAI: Codable, Equatable, Sendable {
@@ -31,9 +31,37 @@ public struct Config: Codable, Equatable, Sendable {
       public var retryModel = "gpt-transcribe"
     }
 
-    /// openai = stream audio to OpenAI; local = Fun-ASR-Nano on this Mac (needs `just-speak setup`).
+    /// Google Cloud Speech-to-Text V2 streaming transcription (see GoogleSpeechTranscription.swift).
+    public struct Google: Codable, Equatable, Sendable {
+      /// Speech-to-Text V2 model (e.g. "chirp_3", "chirp_2", "latest_long").
+      public var model = "chirp_3"
+      /// Multi-region or regional location (e.g. "us", "eu", "global").
+      /// chirp_3 requires a regional or multi-regional location such as "us" or "eu".
+      public var location = "us"
+      /// Recognizer ID; "_" uses the implicit default recognizer.
+      public var recognizer = "_"
+      /// Expected input languages as BCP-47 tags (e.g. ["en-US", "cmn-Hans-CN"]); empty = auto.
+      public var languages: [String] = []
+      /// Optional custom instructions/context (supported by chirp_3 via custom_prompt_config).
+      public var prompt = ""
+      /// Path to a Google Cloud service account JSON key (supports ~).
+      /// Empty = $GOOGLE_APPLICATION_CREDENTIALS, then GOOGLE_APPLICATION_CREDENTIALS in .env,
+      /// then ~/.config/just-speak/google-credentials.json if present.
+      public var credentialsFile = ""
+      /// Optional GCP project ID override; empty uses project_id from the service account JSON.
+      public var projectId = ""
+      /// Enable automatic punctuation in recognition features.
+      public var automaticPunctuation = true
+      /// From releasing the hotkey to the final transcript.
+      public var timeoutMs = 6000
+      /// On failure the whole clip is sent once more to this model; empty disables the retry.
+      public var retryModel = "chirp_3"
+    }
+
+    /// openai = OpenAI realtime; google = Google Cloud STT V2; local = Fun-ASR-Nano on this Mac.
     public var provider = Provider.openai
     public var openai = OpenAI()
+    public var google = Google()
     // The keys below apply to the local provider only.
     public var modelDir = "~/Library/Application Support/just-speak/models/funasr-nano-int8-mmap"
     /// Silero VAD, used to split long dictation at pauses (see SpeechChunker).
@@ -218,6 +246,21 @@ extension Config {
   public func resolvedOpenAIKey(env: [String: String] = ProcessInfo.processInfo.environment,
                                 envFile: URL = Paths.envFile) -> String? {
     Self.resolveKey("OPENAI_API_KEY", override: asr.openai.apiKey, env: env, envFile: envFile)
+  }
+
+  /// asr.google.credentialsFile, then $GOOGLE_APPLICATION_CREDENTIALS, then GOOGLE_APPLICATION_CREDENTIALS in
+  /// ~/.config/just-speak/.env, then ~/.config/just-speak/google-credentials.json if present.
+  public func resolvedGoogleCredentialsPath(env: [String: String] = ProcessInfo.processInfo.environment,
+                                            envFile: URL = Paths.envFile,
+                                            defaultFile: URL = Paths.googleCredentialsFile) -> String? {
+    if let raw = Self.resolveKey("GOOGLE_APPLICATION_CREDENTIALS", override: asr.google.credentialsFile,
+                                 env: env, envFile: envFile) {
+      return Paths.expand(raw)
+    }
+    if FileManager.default.fileExists(atPath: defaultFile.path) {
+      return defaultFile.path
+    }
+    return nil
   }
 
   private static func resolveKey(_ name: String, override: String, env: [String: String], envFile: URL) -> String? {

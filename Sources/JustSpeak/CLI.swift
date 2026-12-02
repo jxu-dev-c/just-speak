@@ -6,7 +6,7 @@ enum CLI {
     usage: just-speak                     run the menu-bar app
            just-speak setup                  download the local speech model (~1 GB, once; asr.provider "local")
            just-speak history [--since 7d|2026-10-01] [--grep TEXT] [--raw] [--json]
-           just-speak transcribe [--provider openai|local] [--hotwords a,b] [--realtime]
+           just-speak transcribe [--provider openai|google|local] [--hotwords a,b] [--realtime]
                                  [--threads N] [--whole] FILE.wav...
            just-speak rewrite TEXT           (or text on stdin)
            just-speak config-path
@@ -136,7 +136,7 @@ enum CLI {
       switch a {
       case "--provider":
         guard let p = it.next().flatMap(Config.ASR.Provider.init(rawValue:)) else {
-          throw ConfigError.invalid("--provider takes openai or local")
+          throw ConfigError.invalid("--provider takes openai, google, or local")
         }
         config.asr.provider = p
       case "--threads": config.asr.numThreads = Int(it.next() ?? "") ?? config.asr.numThreads
@@ -152,12 +152,20 @@ enum CLI {
       default: files.append(a)
       }
     }
-    if config.asr.provider == .openai {
-      let openAI = OpenAITranscriber(config: config.asr.openai, hotwords: config.hotwords,
-                                     apiKey: config.resolvedOpenAIKey())
+    if config.asr.provider == .openai || config.asr.provider == .google {
+      let makeSession: ((@Sendable (String) -> Void)?) throws -> any Dictation
+      if config.asr.provider == .openai {
+        let openAI = OpenAITranscriber(config: config.asr.openai, hotwords: config.hotwords,
+                                       apiKey: config.resolvedOpenAIKey())
+        makeSession = { try openAI.makeSession(onPartial: $0) }
+      } else {
+        let google = GoogleTranscriber(config: config.asr.google, hotwords: config.hotwords,
+                                       credentialsPath: config.resolvedGoogleCredentialsPath())
+        makeSession = { try google.makeSession(onPartial: $0) }
+      }
       for f in files {
         guard let w = Wave.read(f) else { print("cannot read \(f)"); continue }
-        let session = try openAI.makeSession(onPartial: realtime ? printPartial(since: Stopwatch()) : nil)
+        let session = try makeSession(realtime ? printPartial(since: Stopwatch()) : nil)
         try await feed(Resample.linear(w.samples, from: w.sampleRate, to: session.sampleRate), to: session,
                        realtime: realtime)
         let t = Stopwatch()

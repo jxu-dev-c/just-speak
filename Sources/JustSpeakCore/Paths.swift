@@ -13,6 +13,7 @@ public enum Paths {
 
   public static var configFile: URL { configDir.appendingPathComponent("config.json") }
   public static var envFile: URL { configDir.appendingPathComponent(".env") }
+  public static var googleCredentialsFile: URL { configDir.appendingPathComponent("google-credentials.json") }
 
   public static var appSupport: URL {
     home.appendingPathComponent("Library/Application Support/just-speak")

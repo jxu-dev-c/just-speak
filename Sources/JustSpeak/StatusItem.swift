@@ -15,6 +15,8 @@ final class StatusItem: NSObject, NSMenuDelegate {
     var launchAtLogin: () -> Bool
     var requestPermissions: () -> Void
     var missingPermissions: () -> [String]
+    var selectedProvider: () -> Config.ASR.Provider = { .openai }
+    var selectProvider: (Config.ASR.Provider) -> Void = { _ in }
     var inputDevices: () -> [AudioInputDevice] = { [] }
     var selectedInputDevice: () -> String = { "" }
     var selectInputDevice: (String) -> Void = { _ in }
@@ -71,6 +73,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
     if message != nil || lastSummary != nil { menu.addItem(.separator()) }
 
     menu.addItem(withTitle: "Copy Last Dictation", action: #selector(copyLast), keyEquivalent: "").target = self
+    menu.addItem(makeProviderMenuItem())
     menu.addItem(makeMicrophoneMenuItem())
     menu.addItem(withTitle: "Open Config…", action: #selector(openConfig), keyEquivalent: ",").target = self
     menu.addItem(withTitle: "Reveal History Folder", action: #selector(revealHistory), keyEquivalent: "").target = self
@@ -137,5 +140,32 @@ final class StatusItem: NSObject, NSMenuDelegate {
   @objc private func selectDevice(_ sender: NSMenuItem) {
     guard let uid = sender.representedObject as? String else { return }
     actions.selectInputDevice(uid)
+  }
+
+  private func makeProviderMenuItem() -> NSMenuItem {
+    let root = NSMenuItem(title: "Transcription Provider", action: nil, keyEquivalent: "")
+    let sub = NSMenu(title: "Transcription Provider")
+    let selected = actions.selectedProvider()
+    let entries: [(Config.ASR.Provider, String)] = [
+      (.openai, "OpenAI"),
+      (.google, "Google"),
+      (.local, "Local"),
+    ]
+    for (provider, title) in entries {
+      let item = NSMenuItem(title: title, action: #selector(selectProvider(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = provider.rawValue
+      item.state = (selected == provider) ? .on : .off
+      sub.addItem(item)
+    }
+    root.submenu = sub
+    return root
+  }
+
+  @objc private func selectProvider(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String,
+          let provider = Config.ASR.Provider(rawValue: raw)
+    else { return }
+    actions.selectProvider(provider)
   }
 }

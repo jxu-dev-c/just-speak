@@ -9,10 +9,11 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
   <img src="docs/orb-light.png" width="520" alt="The floating just-speak orb: dark glass with a band of light across the middle and an iridescent rim">
 </picture>
 
-- **Streaming ASR**: OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
-  transcribes while you speak, so only the last words are left at release. The app stays at ~15 MB.
-  Switch `asr.provider` to `local` for on-device [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) (int8) via
-  sherpa-onnx instead (~1 GB while loaded, nothing leaves your Mac).
+- **Streaming ASR**: Choose between OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
+  (`asr.provider: "openai"`), **Google Cloud Speech-to-Text V2** `chirp_3` (`asr.provider: "google"`), or on-device
+  [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) (`asr.provider: "local"`). Cloud providers stream while you
+  speak so only the last words are left at release and the app stays at ~15 MB; switch providers anytime from the
+  menu bar (**Transcription Provider**) or `config.json`.
 - **Rewrite**: Inception Mercury 3 (`reasoning_effort: instant`) rewrites the whole passage into clear, concise
   text for a formal email or presentation, in the language you spoke: fillers, false starts and points you repeated
   while thinking aloud are cut, every fact and request is kept, and requests are never answered or carried out. Falls
@@ -48,8 +49,12 @@ Releases and `build-app.sh` sign with the same self-signed identity, so these gr
 
 ### API keys
 
-- **OpenAI** (`OPENAI_API_KEY`), for transcription: create one at
-  [platform.openai.com/api-keys](https://platform.openai.com/api-keys). Not needed with `asr.provider: "local"`.
+- **OpenAI** (`OPENAI_API_KEY`), for transcription (`asr.provider: "openai"`): create one at
+  [platform.openai.com/api-keys](https://platform.openai.com/api-keys).
+- **Google Cloud Speech-to-Text V2** (`asr.provider: "google"`): enable the Cloud Speech-to-Text API in GCP, download
+  a Service Account JSON key, and place it at `~/.config/just-speak/google-credentials.json` (`chmod 600`), or point
+  `asr.google.credentialsFile` / `GOOGLE_APPLICATION_CREDENTIALS` (in your environment or `~/.config/just-speak/.env`)
+  at its path.
 - **Inception** (`INCEPTION_API_KEY`), for the rewrite step: sign up at [Inception](https://www.inceptionlabs.ai)
   and create one in their dashboard. Without a key, dictation still works: you get the raw transcript, and the menu bar
   shows ⚠︎ "rewrite failed" (set `rewrite.enabled` to `false` to turn the rewrite step off instead).
@@ -95,8 +100,8 @@ scripts/build-app.sh --install   # build, sign, copy to /Applications, link /usr
 
 ## Privacy
 
-With `asr.provider: "openai"` (the default), the **audio** of each dictation is streamed to OpenAI's API
-while you hold the key; a recording with no speech in it is never committed. With `"local"`, audio never
+With `asr.provider: "openai"` (the default) or `"google"`, the **audio** of each dictation is streamed to the selected
+cloud API while you hold the key; a recording with no speech in it is never committed. With `"local"`, audio never
 leaves your Mac. When `rewrite.enabled` is on (the default), the **transcript text** is sent to Inception's
 API for cleanup. Use `"local"` and set `rewrite.enabled` to `false` to stay fully offline. History stays on disk in
 `~/Library/Application Support/just-speak/history/` as plain JSON (owner-only permissions), and
@@ -159,8 +164,9 @@ text is in. It only shows words for errors. Both are configurable under `feedbac
 The screenshots above are rendered from the real orb view with `just-speak render-orb docs`.
 
 Menu bar icon: 🎤 idle · rose mic recording · ⋯ processing · ⚠︎ something needs attention (open the menu).
-Use the **Microphone** submenu (or set `audio.inputDevice` in `config.json`) to pin a specific input device such as the
-built-in microphone instead of a Bluetooth headset; when disconnected, it falls back to the macOS system default.
+Use **Transcription Provider** to switch between `OpenAI`, `Google`, and `Local` directly from the menu bar, and
+**Microphone** (or `audio.inputDevice` in `config.json`) to pin a specific input device such as the built-in microphone
+instead of a Bluetooth headset; when disconnected, it falls back to the macOS system default.
 
 Config: `~/.config/just-speak/config.json` — see [`config.example.json`](config.example.json).
 
@@ -168,7 +174,7 @@ Config: `~/.config/just-speak/config.json` — see [`config.example.json`](confi
 
 ```sh
 just-speak history --since 7d          # print (add --raw for the pre-rewrite text, --json, --grep)
-just-speak transcribe a.wav b.wav      # ASR only (same path as the app), with timings; --provider openai|local
+just-speak transcribe a.wav b.wav      # ASR only (same path as the app), with timings; --provider openai|google|local
                                        #   --realtime: feed at speaking pace (true release latency; prints what
                                        #   live typing would show to stderr); --whole: one pass (local)
 just-speak rewrite "um so like hello"  # rewrite only
@@ -180,7 +186,8 @@ just-speak config-path
 | | |
 |---|---|
 | `~/.config/just-speak/config.json` | settings |
-| `~/.config/just-speak/.env` | `OPENAI_API_KEY`, `INCEPTION_API_KEY` (if not in config) |
+| `~/.config/just-speak/.env` | `OPENAI_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `INCEPTION_API_KEY` (if not in config) |
+| `~/.config/just-speak/google-credentials.json` | default path for Google Cloud service account key (`asr.provider: "google"`) |
 | `~/Library/Application Support/just-speak/history/YYYY-MM.jsonl` | one JSON record per line (owner-only, 0600) |
 | `~/Library/Logs/just-speak.log` | timings and errors only — never transcript text |
 | `~/Library/Application Support/just-speak/models/` | `funasr-nano-int8-mmap/`, `silero_vad.onnx` (local provider) |

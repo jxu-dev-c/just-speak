@@ -111,4 +111,42 @@ import Testing
     #expect(c.resolvedOpenAIKey(env: ["OPENAI_API_KEY": "from-env"], envFile: envFile) == "from-config")
     #expect(c.resolvedAPIKey(env: [:], envFile: envFile) == "inception")
   }
+
+  @Test func googleProviderConfigAndCredentialsResolutionOrder() throws {
+    let c = try Config.decode(Data(#"{"asr": {"provider": "google", "google": {"location": "eu", "languages": ["en-US"]}}}"#.utf8))
+    #expect(c.asr.provider == .google)
+    #expect(c.asr.google.location == "eu")
+    #expect(c.asr.google.languages == ["en-US"])
+    #expect(c.asr.google.model == "chirp_3")  // sibling default preserved
+    #expect(c.asr.google.retryModel == "chirp_3")
+    #expect(c.asr.google.automaticPunctuation == true)
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let envFile = dir.appendingPathComponent(".env")
+    let defaultCreds = dir.appendingPathComponent("google-credentials.json")
+
+    // Missing everywhere -> nil
+    #expect(Config().resolvedGoogleCredentialsPath(env: [:], envFile: envFile, defaultFile: defaultCreds) == nil)
+
+    // Default file exists -> used as fallback
+    try "{}".write(to: defaultCreds, atomically: true, encoding: .utf8)
+    #expect(Config().resolvedGoogleCredentialsPath(env: [:], envFile: envFile, defaultFile: defaultCreds) == defaultCreds.path)
+
+    // .env beats default file
+    try "GOOGLE_APPLICATION_CREDENTIALS=/from/envfile.json\n".write(to: envFile, atomically: true, encoding: .utf8)
+    #expect(Config().resolvedGoogleCredentialsPath(env: [:], envFile: envFile, defaultFile: defaultCreds) == "/from/envfile.json")
+
+    // process env beats .env
+    #expect(Config().resolvedGoogleCredentialsPath(env: ["GOOGLE_APPLICATION_CREDENTIALS": "/from/env.json"],
+                                                   envFile: envFile, defaultFile: defaultCreds) == "/from/env.json")
+
+    // config override beats process env (and expands ~)
+    var configured = Config()
+    configured.asr.google.credentialsFile = "~/custom-google.json"
+    #expect(configured.resolvedGoogleCredentialsPath(env: ["GOOGLE_APPLICATION_CREDENTIALS": "/from/env.json"],
+                                                     envFile: envFile, defaultFile: defaultCreds)
+            == Paths.expand("~/custom-google.json"))
+  }
 }
