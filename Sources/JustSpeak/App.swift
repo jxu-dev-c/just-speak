@@ -13,7 +13,7 @@ enum App {
   }
 }
 
-/// hotkey → record → OpenAI realtime transcription (or Fun-ASR-Nano) → Mercury rewrite → type into focused app → local history.
+/// hotkey → record → OpenAI / Google streaming transcription (or Fun-ASR-Nano) → Mercury rewrite → type into focused app → local history.
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate {
   private enum State {
@@ -30,6 +30,7 @@ final class AppController: NSObject, NSApplicationDelegate {
   private let recorder = AudioRecorder()
   private var transcriber: Transcriber!
   private var openAI: OpenAITranscriber!
+  private var google: GoogleTranscriber!
   private var rewriter: Rewriter!
   private var history: HistoryStore?
   private var hotkey: HotkeyMonitor!
@@ -53,6 +54,8 @@ final class AppController: NSObject, NSApplicationDelegate {
       launchAtLogin: { SMAppService.mainApp.status == .enabled },
       requestPermissions: { [weak self] in self?.requestPermissions(openSettings: true) },
       missingPermissions: { [weak self] in self?.missingPermissions().map(\.rawValue) ?? [] },
+      selectedProvider: { [weak self] in self?.config.asr.provider ?? .openai },
+      selectProvider: { [weak self] provider in self?.selectProvider(provider) },
       inputDevices: { AudioRecorder.inputDevices() },
       selectedInputDevice: { [weak self] in self?.config.audio.inputDevice ?? "" },
       selectInputDevice: { [weak self] uid in self?.selectInputDevice(uid) }
@@ -65,6 +68,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
     transcriber = Transcriber(spec: modelSpec(config), unloadAfterIdleMinutes: config.asr.unloadAfterIdleMinutes)
     openAI = makeOpenAI(config)
+    google = makeGoogle(config)
+    if config.asr.provider == .google { google.warmUp() }
     rewriter = Rewriter(config: config.rewrite, apiKey: config.resolvedAPIKey())
     hotkey = HotkeyMonitor(key: config.hotkey.key)
     hotkey.onEvent = { [weak self] in self?.handle($0) }
@@ -121,6 +126,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     switch config.asr.provider {
     case .openai:
       return try openAI.makeSession(onPartial: onPartial)
+    case .google:
+      return try google.makeSession(onPartial: onPartial)
     case .local:
       return DictationSession(
         transcriber: transcriber, vadModel: config.vadModelURL,
@@ -309,6 +316,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     OpenAITranscriber(config: c.asr.openai, hotwords: c.hotwords, apiKey: c.resolvedOpenAIKey())
   }
 
+  private func makeGoogle(_ c: Config) -> GoogleTranscriber {
+    GoogleTranscriber(config: c.asr.google, hotwords: c.hotwords,
+                      credentialsPath: c.resolvedGoogleCredentialsPath())
+  }
+
   private func reloadConfig() {
     let new: Config
     do {
@@ -327,9 +339,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     if new.hotkey.key != old.hotkey.key { hotkey.setKey(new.hotkey.key) }
     if new.asr != old.asr {
       transcriber.update(spec: modelSpec(new), unloadAfterIdleMinutes: new.asr.unloadAfterIdleMinutes)
-      if new.asr.provider == .openai && old.asr.provider == .local { transcriber.unload() }
+      if new.asr.provider != .local && old.asr.provider == .local { transcriber.unload() }
     }
     if new.asr.openai != old.asr.openai || new.hotwords != old.hotwords { openAI = makeOpenAI(new) }
+    if new.asr.google != old.asr.google || new.hotwords != old.hotwords { google = makeGoogle(new) }
+    if new.asr.provider == .google && (old.asr.provider != .google || new.asr.google != old.asr.google) {
+      google.warmUp()
+    }
     if new.rewrite != old.rewrite { rewriter = Rewriter(config: new.rewrite, apiKey: new.resolvedAPIKey()) }
     if new.history != old.history { setUpHistory() }
     if new.audio != old.audio { recorder.preferredDevice = new.audio.inputDevice }
@@ -413,6 +429,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     guard let lastText else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(lastText, forType: .string)
+  }
+
+  private func selectProvider(_ provider: Config.ASR.Provider) {
+    let old = config.asr.provider
+    guard old != provider else { return }
+    config.asr.provider = provider
+    if provider != .local && old == .local { transcriber.unload() }
+    if provider == .google { google.warmUp() }
+    try? config.prettyJSON().write(to: Paths.configFile, options: .atomic)
+    Log.info("asr provider switched to \(provider.rawValue)")
   }
 
   private func selectInputDevice(_ uid: String) {

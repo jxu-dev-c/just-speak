@@ -20,7 +20,7 @@
   },
 
   "asr": {
-    "provider": "openai",      // openai = stream audio to OpenAI; local = Fun-ASR-Nano on this Mac (run `just-speak setup`)
+    "provider": "openai",      // openai = OpenAI realtime; google = Google Cloud STT V2; local = Fun-ASR-Nano (run `just-speak setup`)
     "openai": {
       "model": "gpt-live-transcribe",
       "delay": "medium",       // minimal | low | medium | high | xhigh — accuracy vs. how soon text streams back
@@ -29,6 +29,18 @@
       "apiKey": "",            // "" = OPENAI_API_KEY from env or ~/.config/just-speak/.env
       "timeoutMs": 6000,       // from release to the final transcript
       "retryModel": "gpt-transcribe",  // on failure, send the whole clip once more to this model; "" = no retry
+    },
+    "google": {
+      "model": "latest_long",  // latest_long = word-by-word live typing; chirp_3 = higher multilingual accuracy (~5 s interims, location "us"/"eu")
+      "location": "global",    // global | us | eu (chirp_3 requires a regional/multi-regional location like "us" or "eu")
+      "recognizer": "_",       // "_" = implicit default recognizer
+      "languages": [],         // [] = ["en-US"] for latest_long or ["auto"] for chirp; or e.g. ["en-US", "cmn-Hans-CN"]
+      "prompt": "",            // optional custom instructions/context (chirp_3 only)
+      "credentialsFile": "",   // "" = GOOGLE_APPLICATION_CREDENTIALS from env/.env, or ~/.config/just-speak/google-credentials.json
+      "projectId": "",         // "" = project_id from the service account JSON
+      "automaticPunctuation": true,
+      "timeoutMs": 6000,       // from release to the final transcript
+      "retryModel": "latest_long",  // on failure, send the whole clip once more to this model; "" = no retry
     },
 
     // local provider only
