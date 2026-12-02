@@ -113,20 +113,20 @@ public enum GoogleSpeechProtocol {
     ]
   }
 
-  /// Google STT V2 rejects `adaptation` (`inline_phrase_set`) when `language_codes` contains `"auto"`.
-  /// In auto-language mode on `chirp_3`, fold `hotwords` into `custom_prompt_config` instead so hotword
-  /// biasing still works without triggering `NOT_FOUND`.
+  /// Google STT V2 rejects `adaptation` (`inline_phrase_set`) when `language_codes` contains `"auto"`,
+  /// and only supports `custom_prompt_config` on `chirp_3`.
   public static func resolvedBiasing(config: Config.ASR.Google,
                                      model: String,
                                      languages: [String],
                                      hotwords: [String]) -> (adaptationPhrases: [String], customPrompt: String) {
     let phrases = sanitizePhrases(hotwords)
-    let basePrompt = config.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    let isChirp3 = model.lowercased().hasPrefix("chirp_3")
+    let basePrompt = isChirp3 ? config.prompt.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     let usesAuto = languages.contains { $0.lowercased() == "auto" }
     if !usesAuto {
       return (phrases, basePrompt)
     }
-    guard !phrases.isEmpty, model.lowercased().hasPrefix("chirp_3") else {
+    guard !phrases.isEmpty, isChirp3 else {
       return ([], basePrompt)
     }
     let hint = "Preferred terms and spellings: \(phrases.joined(separator: ", "))."

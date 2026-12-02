@@ -33,16 +33,18 @@ public struct Config: Codable, Equatable, Sendable {
 
     /// Google Cloud Speech-to-Text V2 streaming transcription (see GoogleSpeechTranscription.swift).
     public struct Google: Codable, Equatable, Sendable {
-      /// Speech-to-Text V2 model (e.g. "chirp_3", "chirp_2", "latest_long").
-      public var model = "chirp_3"
-      /// Multi-region or regional location (e.g. "us", "eu", "global").
+      /// Speech-to-Text V2 model: "latest_long" streams word-by-word (~100–300 ms partials);
+      /// "chirp_3" (requires location "us"/"eu") offers higher multilingual accuracy but batches ~5 s interims.
+      public var model = "latest_long"
+      /// Multi-region or regional location (e.g. "global", "us", "eu").
       /// chirp_3 requires a regional or multi-regional location such as "us" or "eu".
-      public var location = "us"
+      public var location = "global"
       /// Recognizer ID; "_" uses the implicit default recognizer.
       public var recognizer = "_"
-      /// Expected input languages as BCP-47 tags (e.g. ["en-US", "cmn-Hans-CN"]); empty = auto.
+      /// Expected input languages as BCP-47 tags (e.g. ["en-US", "cmn-Hans-CN"]);
+      /// empty defaults to ["en-US"] for latest_long or ["auto"] for chirp models.
       public var languages: [String] = []
-      /// Optional custom instructions/context (supported by chirp_3 via custom_prompt_config).
+      /// Optional custom instructions/context (applied on chirp_3 via custom_prompt_config).
       public var prompt = ""
       /// Path to a Google Cloud service account JSON key (supports ~).
       /// Empty = $GOOGLE_APPLICATION_CREDENTIALS, then GOOGLE_APPLICATION_CREDENTIALS in .env,
@@ -55,7 +57,7 @@ public struct Config: Codable, Equatable, Sendable {
       /// From releasing the hotkey to the final transcript.
       public var timeoutMs = 6000
       /// On failure the whole clip is sent once more to this model; empty disables the retry.
-      public var retryModel = "chirp_3"
+      public var retryModel = "latest_long"
     }
 
     /// openai = OpenAI realtime; google = Google Cloud STT V2; local = Fun-ASR-Nano on this Mac.

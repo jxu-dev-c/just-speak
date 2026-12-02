@@ -10,7 +10,8 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
 </picture>
 
 - **Streaming ASR**: Choose between OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
-  (`asr.provider: "openai"`), **Google Cloud Speech-to-Text V2** `chirp_3` (`asr.provider: "google"`), or on-device
+  (`asr.provider: "openai"`), **Google Cloud Speech-to-Text V2** (`asr.provider: "google"`, defaults to `latest_long` for
+  word-by-word streaming; also supports `chirp_3`), or on-device
   [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) (`asr.provider: "local"`). Cloud providers stream while you
   speak so only the last words are left at release and the app stays at ~15 MB; switch providers anytime from the
   menu bar (**Transcription Provider**) or `config.json`.

@@ -117,8 +117,8 @@ import Testing
     #expect(c.asr.provider == .google)
     #expect(c.asr.google.location == "eu")
     #expect(c.asr.google.languages == ["en-US"])
-    #expect(c.asr.google.model == "chirp_3")  // sibling default preserved
-    #expect(c.asr.google.retryModel == "chirp_3")
+    #expect(c.asr.google.model == "latest_long")  // sibling default preserved
+    #expect(c.asr.google.retryModel == "latest_long")
     #expect(c.asr.google.automaticPunctuation == true)
 
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

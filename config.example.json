@@ -31,16 +31,16 @@
       "retryModel": "gpt-transcribe",  // on failure, send the whole clip once more to this model; "" = no retry
     },
     "google": {
-      "model": "chirp_3",      // chirp_3 | chirp_2 | latest_long (Speech-to-Text V2)
-      "location": "us",        // us | eu | global (chirp_3 requires a regional/multi-regional location like "us" or "eu")
+      "model": "latest_long",  // latest_long = word-by-word live typing; chirp_3 = higher multilingual accuracy (~5 s interims, location "us"/"eu")
+      "location": "global",    // global | us | eu (chirp_3 requires a regional/multi-regional location like "us" or "eu")
       "recognizer": "_",       // "_" = implicit default recognizer
-      "languages": [],         // [] = auto ("auto" for chirp models); or BCP-47 tags e.g. ["en-US", "cmn-Hans-CN"]
-      "prompt": "",            // optional custom instructions/context (supported by chirp_3)
+      "languages": [],         // [] = ["en-US"] for latest_long or ["auto"] for chirp; or e.g. ["en-US", "cmn-Hans-CN"]
+      "prompt": "",            // optional custom instructions/context (chirp_3 only)
       "credentialsFile": "",   // "" = GOOGLE_APPLICATION_CREDENTIALS from env/.env, or ~/.config/just-speak/google-credentials.json
       "projectId": "",         // "" = project_id from the service account JSON
       "automaticPunctuation": true,
       "timeoutMs": 6000,       // from release to the final transcript
-      "retryModel": "chirp_3", // on failure, send the whole clip once more to this model; "" = no retry
+      "retryModel": "latest_long",  // on failure, send the whole clip once more to this model; "" = no retry
     },
 
     // local provider only

@@ -214,6 +214,18 @@ private final class MockGRPCStream: GRPCStream, @unchecked Sendable {
     #expect(explicitRecCfg["adaptation"] != nil)
     #expect(((explicitRecCfg["features"] as? [String: Any])?["customPromptConfig"] as? [String: Any])?["customPrompt"] as? String == "Use camelCase")
 
+    // latest_long sends native adaptation and omits chirp_3-only customPromptConfig
+    let latestBody = GoogleSpeechProtocol.encodeRecognizeRESTBody(
+      pcm: Data([0x00, 0x01]),
+      model: "latest_long",
+      config: explicitCfg,
+      hotwords: ["JustSpeak"]
+    )
+    let latestRecCfg = latestBody["config"] as! [String: Any]
+    #expect(latestRecCfg["model"] as? String == "latest_long")
+    #expect(latestRecCfg["adaptation"] != nil)
+    #expect((latestRecCfg["features"] as? [String: Any])?["customPromptConfig"] == nil)
+
     let okJSON = Data(#"{"results":[{"alternatives":[{"transcript":"First."}]},{"alternatives":[{"transcript":"Second."}]}]}"#.utf8)
     #expect(try GoogleSpeechProtocol.decodeRecognizeRESTResponse(okJSON) == "First. Second.")
 
