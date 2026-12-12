@@ -86,7 +86,7 @@ import Testing
   @Test func steadySpeechMakesAnEvenlySpacedSymmetricWave() {
     var frame = VoiceMotion.Frame()
     frame.levels = Array(repeating: 0.75, count: frame.levels.count)
-    let wave = VoiceWaveform(frame: frame)
+    let wave = VoiceWaveform(frame: frame, colorScheme: .light)
     let bars = frame.levels.indices.map { wave.bar($0).boundingRect }
     for (left, right) in zip(bars, bars.reversed()) {
       #expect(abs(left.midX + right.midX) < 0.001)
@@ -101,7 +101,7 @@ import Testing
   @Test func closingLeavesTwoEvenlySizedMarksWithSpaceBetweenThem() throws {
     var frame = VoiceMotion.Frame()
     frame.fold = 1
-    let wave = VoiceWaveform(frame: frame)
+    let wave = VoiceWaveform(frame: frame, colorScheme: .light)
     let marks = frame.levels.indices.map { wave.bar($0) }.filter { !$0.isEmpty }
     try #require(marks.count == 2)
     let left = marks[0].boundingRect

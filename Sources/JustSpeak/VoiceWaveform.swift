@@ -3,20 +3,53 @@ import SwiftUI
 /// Each half of the waveform closes into one quotation mark.
 struct VoiceWaveform: View, Equatable {
   let frame: VoiceMotion.Frame
+  let colorScheme: ColorScheme
+
+  private var dark: Bool { colorScheme == .dark }
+  private var ink: Color { dark ? .white : .black }
 
   var body: some View {
+    let energy = frame.levels.reduce(0, +) / Double(frame.levels.count)
+    // Let the phosphor glow settle to a steady intensity as the quotes form.
+    let bloom = 0.18 + 0.14 * (energy * (1 - frame.fold) + 0.5 * frame.fold)
+    let contrast: Color = dark ? .black : .white
     Canvas { context, size in
       let scale = frame.reducedMotion ? 1 : 0.8 + 0.2 * frame.presence
-      context.translateBy(x: size.width / 2, y: size.height / 2 + 5 * frame.dip)
-      context.scaleBy(x: scale, y: -scale)
-      drawMark(0, in: context)
-      drawMark(1, in: context)
+      context.translateBy(x: size.width / 2, y: size.height / 2)
+      context.drawLayer { layer in
+        var glyphs = layer
+        glyphs.translateBy(x: 0, y: 5 * frame.dip)
+        glyphs.scaleBy(x: scale, y: -scale)
+        drawMark(0, in: glyphs)
+        drawMark(1, in: glyphs)
+
+        // The raster stays fixed to the display as the glyphs move through it.
+        layer.blendMode = .sourceAtop
+        layer.fill(Self.scanlines, with: .color(contrast.opacity(0.40)))
+        layer.fill(Self.grille, with: .color(contrast.opacity(0.07)))
+      }
     }
     .frame(width: 88, height: 88)
-    .shadow(color: .black.opacity(0.24), radius: 0.6, y: 0.7)
-    .shadow(color: .black.opacity(0.18), radius: 4, y: 3)
+    // Briefly soften the joins as the bars meet, then bring the tails into focus.
+    .blur(radius: 0.1 + (frame.fold < 0.5 ? 0.15 * pow(sin(2 * .pi * frame.fold), 2) : 0))
+    // Keep the silhouette legible over windows of the opposite appearance.
+    .shadow(color: contrast.opacity(0.8), radius: 0.5)
+    .shadow(color: contrast.opacity(0.4), radius: 1.4)
+    .shadow(color: ink.opacity(dark ? bloom : 0.12), radius: 3, y: dark ? 0 : 1.5)
     .opacity(frame.presence)
     .accessibilityHidden(true)
+  }
+
+  private static let scanlines = Path { path in
+    for y in stride(from: -44, to: 44, by: 2) {
+      path.addRect(CGRect(x: -44, y: Double(y), width: 88, height: 0.5))
+    }
+  }
+
+  private static let grille = Path { path in
+    for x in -44..<44 {
+      path.addRect(CGRect(x: Double(x), y: -44, width: 0.25, height: 88))
+    }
   }
 
   private static let pitch = 9.0
@@ -38,25 +71,19 @@ struct VoiceWaveform: View, Equatable {
     let phase = max(0, frame.processingTime - Double(mark) * 0.15)
       .truncatingRemainder(dividingBy: 1.1)
     let lift = phase < 0.52 ? pow(sin(.pi * phase / 0.52), 2) * fold : 0
-    var ink = context
-    ink.translateBy(x: 0, y: 3 * lift)
+    var layer = context
+    layer.translateBy(x: 0, y: 3 * lift)
 
-    let x = center(mark)
-    let bottom = CGPoint(x: x + 2 * fold, y: -14 + 2 * fold)
-    let top = CGPoint(x: x - 2 * fold, y: 14 - fold - 5 * lift)
-    let gradient = GraphicsContext.Shading.linearGradient(Self.ink, startPoint: bottom, endPoint: top)
     let first = mark * 3
-    var shape = Path()
-    for i in first..<(first + 3) { shape.addPath(bar(i)) }
-
-    // Stroke behind the shared fill so no seams show as the bars join.
-    ink.stroke(shape, with: .linearGradient(Self.edge, startPoint: bottom, endPoint: top),
-               lineWidth: 0.6 - 0.4 * fold)
-    ink.fill(shape, with: gradient)
+    let indices = first..<(first + 3)
     if frame.reducedMotion && fold == 0 {
-      for i in first..<(first + 3) {
-        ink.fill(bar(i), with: .color(.white.opacity(frame.levels[i] * 0.34)))
+      for i in indices {
+        layer.fill(bar(i), with: .color(ink.opacity(0.5 + 0.5 * frame.levels[i])))
       }
+    } else {
+      var shape = Path()
+      for i in indices { shape.addPath(bar(i)) }
+      layer.fill(shape, with: .color(ink))
     }
   }
 
@@ -91,9 +118,4 @@ struct VoiceWaveform: View, Equatable {
     p.closeSubpath()
     return p
   }
-
-  private static let ink = Gradient(colors: [0x451049, 0xB60545, 0xFF3851, 0xFFAC5C].map { (rgb: UInt32) in
-    Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
-  })
-  private static let edge = Gradient(colors: [.white.opacity(0.25), .white.opacity(0.68)])
 }

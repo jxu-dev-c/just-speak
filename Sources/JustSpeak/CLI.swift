@@ -1,5 +1,6 @@
 import AppKit
 import JustSpeakCore
+import SwiftUI
 
 enum CLI {
   static let usage = """
@@ -237,14 +238,9 @@ enum CLI {
     }
     _ = NSApplication.shared
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let variants: [(String, NSColor, NSColor)] = [
-      ("\(prefix)-light.png", NSColor(srgbRed: 0.99, green: 0.97, blue: 0.94, alpha: 1),
-       NSColor(srgbRed: 0.93, green: 0.92, blue: 0.96, alpha: 1)),
-      ("\(prefix)-dark.png", NSColor(srgbRed: 0.15, green: 0.13, blue: 0.18, alpha: 1),
-       NSColor(srgbRed: 0.06, green: 0.06, blue: 0.09, alpha: 1)),
-    ]
-    for (name, from, to) in variants {
-      guard let rep = VoiceIndicator.renderSnapshot(backdrop: (from, to), canvas: NSSize(width: 520, height: 180)),
+    for scheme in [ColorScheme.light, .dark] {
+      let name = "\(prefix)-\(scheme == .dark ? "dark" : "light").png"
+      guard let rep = VoiceIndicator.renderSnapshot(colorScheme: scheme, canvas: NSSize(width: 520, height: 180)),
             let png = rep.representation(using: .png, properties: [:])
       else { throw ConfigError.invalid("could not render \(name)") }
       let url = dir.appendingPathComponent(name)

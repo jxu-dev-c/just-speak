@@ -81,16 +81,15 @@ final class VoiceIndicator {
   }
 
   /// Use the live renderer and a repeatable syllable for the README screenshots.
-  static func renderSnapshot(backdrop: (NSColor, NSColor), canvas: NSSize) -> NSBitmapImageRep? {
+  static func renderSnapshot(colorScheme: ColorScheme, canvas: NSSize) -> NSBitmapImageRep? {
     var motion = VoiceMotion()
     motion.show(.listening, at: 0)
     for (i, rms) in [0.001, 0.004, 0.019, 0.008, 0.029, 0.013].enumerated() {
       motion.push(Float(rms), at: Double(i) / 10)
     }
     let scene = ZStack {
-      LinearGradient(colors: [Color(nsColor: backdrop.0), Color(nsColor: backdrop.1)],
-                     startPoint: .topLeading, endPoint: .bottomTrailing)
-      VoiceWaveform(frame: motion.frame(at: 0.54))
+      Color(white: colorScheme == .dark ? 0.09 : 0.96)
+      VoiceWaveform(frame: motion.frame(at: 0.54), colorScheme: colorScheme)
     }
     .frame(width: canvas.width, height: canvas.height)
     let renderer = ImageRenderer(content: scene)
@@ -112,6 +111,7 @@ private final class IndicatorModel {
 }
 
 private struct IndicatorScene: View {
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let model: IndicatorModel
 
@@ -136,7 +136,7 @@ private struct IndicatorScene: View {
           .opacity(frame.presence)
           .transition(.opacity)
         }
-        VoiceWaveform(frame: frame).equatable()
+        VoiceWaveform(frame: frame, colorScheme: colorScheme).equatable()
       }
       .animation(.easeOut(duration: 0.15), value: model.caption)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

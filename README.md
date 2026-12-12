@@ -6,7 +6,7 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/indicator-dark.png">
-  <img src="docs/indicator-light.png" width="520" alt="Six rounded bars form a small waveform shaded from amber to plum">
+  <img src="docs/indicator-light.png" width="520" alt="Six rounded bars form a monochrome waveform with fine scanlines">
 </picture>
 
 - **Streaming ASR**: OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
@@ -168,8 +168,10 @@ note that terminals treat Shift+Return as Return). Pressing another key while ho
 
 A soft sound marks the start and end of dictation. A small waveform at the bottom of the screen
 follows your voice and settles during pauses. When you release the key, the bars curl into closing
-quotation marks while JustSpeak finishes the text. With Reduce Motion enabled in macOS, the bars
-stay still and brighten with your voice. Only errors show a caption.
+quotation marks while JustSpeak finishes the text. Fine scanlines give the indicator the look of a
+monochrome CRT. The black bars in Light Mode turn white in Dark Mode, where a soft glow follows
+your voice. With Reduce Motion enabled, the bars stay still and change opacity with speech.
+Only errors show a caption.
 
 Configure the sounds under `feedback` or set `feedback.pill` to `false` to hide the recording indicator.
 Run `just-speak render-indicator docs` to regenerate the screenshots above.
