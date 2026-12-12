@@ -90,7 +90,7 @@ final class VoiceIndicator {
     let scene = ZStack {
       LinearGradient(colors: [Color(nsColor: backdrop.0), Color(nsColor: backdrop.1)],
                      startPoint: .topLeading, endPoint: .bottomTrailing)
-      VoiceFolds(frame: motion.frame(at: 0.54))
+      VoiceWaveform(frame: motion.frame(at: 0.54))
     }
     .frame(width: canvas.width, height: canvas.height)
     let renderer = ImageRenderer(content: scene)
@@ -136,7 +136,7 @@ private struct IndicatorScene: View {
           .opacity(frame.presence)
           .transition(.opacity)
         }
-        VoiceFolds(frame: frame).equatable()
+        VoiceWaveform(frame: frame).equatable()
       }
       .animation(.easeOut(duration: 0.15), value: model.caption)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

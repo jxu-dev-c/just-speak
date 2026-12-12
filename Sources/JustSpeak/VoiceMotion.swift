@@ -1,16 +1,15 @@
 import Foundation
 
-/// Each leaf samples the same short history at a different delay. The wave travels
+/// Each bar samples the same short history at a different delay. The wave travels
 /// at the same speed on a 60 Hz display, on ProMotion and in an offline render.
 struct VoiceMotion {
   enum Mode { case listening, processing, empty, message }
 
   struct Frame: Equatable {
-    static let leafCount = 10
-    static let rightDelay = 2
-    static let step = 0.018
-    static let history = Double(leafCount + rightDelay - 1) * step
-    var levels = Array(repeating: 0.0, count: leafCount + rightDelay)
+    static let envelope = [0.38, 0.72, 1.0, 1.0, 0.72, 0.38]
+    static let step = 0.04
+    static let history = Double(envelope.count - 1) * step
+    var levels = Array(repeating: 0.0, count: envelope.count)
     var presence = 1.0
     var fold = 0.0
     var processingTime = 0.0
@@ -37,11 +36,11 @@ struct VoiceMotion {
     if mode == .empty { dipStart = time }
     if presence.value(at: time) == 0 { fold = Transition() }
     presence.move(to: 1, at: time, duration: 0.32)
-    fold.move(to: mode == .processing ? 1 : 0, at: time, duration: 0.30)
+    fold.move(to: mode == .processing ? 1 : 0, at: time, duration: 0.24)
   }
 
-  /// A fast local transcription can finish before the pages close. Let them finish
-  /// curling during the dismissal, without holding up text insertion.
+  /// A fast local transcription can finish before the bars curl into quotes.
+  /// Keep the indicator visible without holding up text insertion.
   func remainingHold(at time: Double) -> Double {
     fold.to == 1 ? max(0, processingStart + 0.21 - time) : 0
   }
@@ -106,7 +105,7 @@ struct VoiceMotion {
       let level = max(0, db - room - 6) / max(21, peak - room - 5)
       let sample = Sample(time: time, start: self.level(at: time), target: pow(level, 0.8))
       samples.append(sample)
-      // Retain one sample preceding the oldest leaf, never a recording's worth of history.
+      // Retain one sample preceding the oldest bar, never a recording's worth of history.
       while samples.count > 1 && samples[1].time < time - Frame.history { samples.removeFirst() }
     }
 

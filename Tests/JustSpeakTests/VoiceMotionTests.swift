@@ -2,7 +2,7 @@ import Testing
 @testable import JustSpeak
 
 @Suite struct VoiceMotionTests {
-  @Test func aSyllableTravelsFromTheSpineToTheTipsThenSettles() {
+  @Test func aSyllableTravelsAcrossTheWaveformThenSettles() {
     var motion = VoiceMotion()
     motion.push(0.001, at: 0)
     motion.show(.listening, at: 0.1)
@@ -31,6 +31,21 @@ import Testing
     #expect(0 < softer && softer < loud && loud <= 1)
     motion.resetSignal()
     #expect(motion.frame(at: 0.31).levels.allSatisfy { $0 == 0 })
+  }
+
+  @Test func releasingAndRepressingMidCurlKeepsTheWaveContinuous() {
+    var motion = VoiceMotion()
+    motion.show(.listening, at: 0)
+    motion.push(0.001, at: 0)
+    motion.push(0.03, at: 0.9)
+    let listening = motion.frame(at: 1)
+    motion.show(.processing, at: 1)
+    #expect(motion.frame(at: 1) == listening)
+    let midCurl = motion.frame(at: 1.12)
+    #expect(abs(midCurl.fold - 0.5) < 0.001)
+    motion.show(.listening, at: 1.12)
+    #expect(motion.frame(at: 1.12) == midCurl)
+    #expect(motion.frame(at: 1.4).fold == 0)
   }
 
   @Test func fastFinishAndRepressKeepTheCurrentPose() {
