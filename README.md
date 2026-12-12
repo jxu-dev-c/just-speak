@@ -5,8 +5,8 @@
 Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor is.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/orb-dark.png">
-  <img src="docs/orb-light.png" width="520" alt="The floating just-speak orb: dark glass with a band of light across the middle and an iridescent rim">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/indicator-dark.png">
+  <img src="docs/indicator-light.png" width="520" alt="Two fans of folded paper shading from gold at the center to plum at the tips">
 </picture>
 
 - **Streaming ASR**: OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
@@ -166,10 +166,13 @@ Line breaks are sent as Shift+Return so chat apps don't send early (set `output.
 note that terminals treat Shift+Return as Return). Pressing another key while holding the hotkey
 (e.g. ⌥← to jump words) cancels too, so Option keeps working as a modifier.
 
-A soft sound marks start and stop, and a small glass orb sits at the bottom of the screen while you speak:
-its band of light swells with your voice, narrows and breathes while transcribing, and dissolves once the
-text is in. It only shows words for errors. Both are configurable under `feedback` (`feedback.pill` turns the orb off).
-The screenshots above are rendered from the real orb view with `just-speak render-orb docs`.
+A soft sound marks the start and end of dictation. At the bottom of the screen, each syllable sends a
+ripple through two paper fans. The folds settle during pauses and curl into closing quotation marks
+while JustSpeak finishes the text. With Reduce Motion enabled in macOS, the folds stay still and
+brighten with your voice. Only errors show a caption.
+
+Configure the sounds under `feedback` or set `feedback.pill` to `false` to hide the recording indicator.
+Run `just-speak render-indicator docs` to regenerate the screenshots above.
 
 Menu bar icon: 🎤 idle · rose mic recording · ⋯ processing · ⚠︎ something needs attention (open the menu).
 Use the **Microphone** submenu (or set `audio.inputDevice` in `config.json`) to pin a specific input device such as the

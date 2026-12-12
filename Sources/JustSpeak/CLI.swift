@@ -10,7 +10,7 @@ enum CLI {
                                  [--threads N] [--whole] FILE.wav...
            just-speak rewrite TEXT           (or text on stdin)
            just-speak config-path
-           just-speak render-orb DIR        write the README screenshots of the orb (light and dark)
+           just-speak render-indicator DIR  write the README screenshots of the voice indicator
     """
 
   static func run(_ cmd: String, _ args: [String]) async -> Int32 {
@@ -20,7 +20,8 @@ enum CLI {
       case "history": return try history(args)
       case "transcribe": return try await transcribe(args)
       case "rewrite": return try await rewrite(args)
-      case "render-orb": return try await renderOrb(args)
+      case "render-indicator": return try await renderIndicator(args)
+      case "render-orb": return try await renderIndicator(args, prefix: "orb")
       case "config-path":
         print(Paths.configFile.path)
         return 0
@@ -230,20 +231,20 @@ enum CLI {
   }
 
   @MainActor
-  static func renderOrb(_ args: [String]) throws -> Int32 {
+  static func renderIndicator(_ args: [String], prefix: String = "indicator") throws -> Int32 {
     guard let dir = args.first.map({ URL(fileURLWithPath: $0) }) else {
-      throw ConfigError.invalid("render-orb takes an output directory")
+      throw ConfigError.invalid("render-\(prefix) takes an output directory")
     }
     _ = NSApplication.shared
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let variants: [(String, NSColor, NSColor)] = [
-      ("orb-light.png", NSColor(srgbRed: 0.99, green: 0.91, blue: 0.90, alpha: 1),
-       NSColor(srgbRed: 0.86, green: 0.90, blue: 0.99, alpha: 1)),
-      ("orb-dark.png", NSColor(srgbRed: 0.24, green: 0.10, blue: 0.20, alpha: 1),
-       NSColor(srgbRed: 0.08, green: 0.10, blue: 0.20, alpha: 1)),
+      ("\(prefix)-light.png", NSColor(srgbRed: 0.99, green: 0.97, blue: 0.94, alpha: 1),
+       NSColor(srgbRed: 0.93, green: 0.92, blue: 0.96, alpha: 1)),
+      ("\(prefix)-dark.png", NSColor(srgbRed: 0.15, green: 0.13, blue: 0.18, alpha: 1),
+       NSColor(srgbRed: 0.06, green: 0.06, blue: 0.09, alpha: 1)),
     ]
     for (name, from, to) in variants {
-      guard let rep = Orb.renderSnapshot(backdrop: (from, to), canvas: NSSize(width: 520, height: 180), level: 0.45),
+      guard let rep = VoiceIndicator.renderSnapshot(backdrop: (from, to), canvas: NSSize(width: 520, height: 180)),
             let png = rep.representation(using: .png, properties: [:])
       else { throw ConfigError.invalid("could not render \(name)") }
       let url = dir.appendingPathComponent(name)

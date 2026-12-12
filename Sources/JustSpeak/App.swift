@@ -38,8 +38,8 @@ final class AppController: NSObject, NSApplicationDelegate {
   private var preloadWork: DispatchWorkItem?
   private var permissionTimer: Timer?
   private var lastText: String?
-  private let orb = Orb()
-  /// Whether the current recording has been confirmed as a dictation (sound played, orb shown).
+  private let indicator = VoiceIndicator()
+  /// Whether the current recording has been confirmed as a dictation (sound played, indicator shown).
   private var announced = false
   private var stoppingToggle = false
 
@@ -154,23 +154,24 @@ final class AppController: NSObject, NSApplicationDelegate {
     } catch {
       status.set(.warning, message: "\(error)")
       // Only for a held press: a tap of the modifier (⌥←) shouldn't flash an error.
-      let work = DispatchWorkItem { [weak self] in self?.orb.showMessage("\(error)") }
+      let work = DispatchWorkItem { [weak self] in self?.indicator.showMessage("\(error)") }
       preloadWork = work
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
       return
     }
     do {
+      if feedback.pill { indicator.resetSignal() }
       try recorder.start(sampleRate: session.sampleRate, preferredDevice: config.audio.inputDevice) { [weak self] samples in
         session.feed(samples)
         guard feedback.pill else { return }
         var rms: Float = 0
         vDSP_rmsqv(samples, 1, &rms, vDSP_Length(samples.count))
-        Task { @MainActor in self?.orb.setLevel(rms) }
+        Task { @MainActor in self?.indicator.setLevel(rms) }
       }
     } catch {
       session.cancel()
       status.set(.warning, message: "microphone: \(error.localizedDescription)")
-      orb.showMessage("Microphone unavailable: \(error.localizedDescription)")
+      indicator.showMessage("Microphone unavailable: \(error.localizedDescription)")
       return
     }
     announced = false
@@ -187,7 +188,7 @@ final class AppController: NSObject, NSApplicationDelegate {
       self.announced = true
       self.live?.arm()
       self.playSound(self.config.feedback.startSound)
-      if self.config.feedback.pill { self.orb.showListening() }
+      if self.config.feedback.pill { self.indicator.showListening() }
       if self.config.asr.provider == .local { self.transcriber.preload() }
       if self.config.rewrite.enabled { self.rewriter.warmUp() }
     }
@@ -211,7 +212,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     live = nil
     state = .idle
     status.set(.idle)
-    if announced { orb.hide() }
+    if announced { indicator.hide() }
     announced = false
   }
 
@@ -226,7 +227,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     status.set(.processing)
     if announced {
       playSound(config.feedback.stopSound)
-      if config.feedback.pill { orb.showProcessing() }
+      if config.feedback.pill { indicator.showProcessing() }
     }
     let cfg = config.forApp(bundleID: app)
     let client = rewriter.forConfig(cfg.rewrite)
@@ -248,7 +249,7 @@ final class AppController: NSObject, NSApplicationDelegate {
       await live?.stop()  // keep any streamed text: better than losing the dictation
       Log.info("asr failed: \(error)")
       status.set(.warning, message: "\(error)")
-      if cfg.feedback.pill { orb.showMessage("Transcription failed: \(error)") }
+      if cfg.feedback.pill { indicator.showMessage("Transcription failed: \(error)") }
       return
     }
     let asrMs = total.ms  // only what was left at release; the rest was transcribed during speech
@@ -257,7 +258,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     guard durationMs >= 300, !raw.isEmpty else {  // too short, or VAD heard no speech
       await live?.stop()
       status.set(.idle)
-      if cfg.feedback.pill { orb.shakeOff() }
+      if cfg.feedback.pill { indicator.showNoSpeech() }
       return
     }
 
@@ -285,18 +286,18 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     var replaceMs: Int?
     if let live {
-      if cfg.feedback.pill { orb.hide() }
+      if cfg.feedback.pill { indicator.hide() }
       let sw = Stopwatch()
       if !(await live.finish(text)) {
         status.set(.warning, message: "Focus moved during dictation; final text not inserted (use Copy Last Dictation)")
       }
       replaceMs = sw.ms
     } else if Inserter.hasAccessibility {
-      if cfg.feedback.pill { orb.hide() }
+      if cfg.feedback.pill { indicator.hide() }
       await Inserter.insert(text, config: cfg.output)
     } else {
       status.set(.warning, message: "Accessibility permission needed to insert text (use Copy Last Dictation)")
-      if cfg.feedback.pill { orb.showMessage("Accessibility permission needed — use Copy Last Dictation") }
+      if cfg.feedback.pill { indicator.showMessage("Accessibility permission needed — use Copy Last Dictation") }
     }
     if status.phase != .warning { status.set(.idle) }
     status.lastSummary = "Last: \(String(format: "%.1f", Double(durationMs) / 1000))s audio → "

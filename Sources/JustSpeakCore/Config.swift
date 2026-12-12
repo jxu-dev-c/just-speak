@@ -102,7 +102,7 @@ public struct Config: Codable, Equatable, Sendable {
   }
 
   public struct Feedback: Codable, Equatable, Sendable {
-    /// Floating orb at the bottom of the screen that reacts to the voice while recording.
+    /// Show the voice indicator at the bottom of the screen during dictation.
     public var pill = true
     /// System sound names (/System/Library/Sounds); "" disables.
     public var startSound = "Tink"
