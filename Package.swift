@@ -31,5 +31,6 @@ let package = Package(
     // linker settings propagate from JustSpeakCore to everything that links it
     .executableTarget(name: "JustSpeak", dependencies: ["JustSpeakCore"]),
     .testTarget(name: "JustSpeakCoreTests", dependencies: ["JustSpeakCore"]),
+    .testTarget(name: "JustSpeakTests", dependencies: ["JustSpeak"]),
   ]
 )
