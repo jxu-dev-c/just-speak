@@ -80,3 +80,35 @@ import Testing
     #expect(reduced.dip == 0 && reduced.fold == 0)
   }
 }
+
+@MainActor
+@Suite struct VoiceWaveformTests {
+  @Test func steadySpeechMakesAnEvenlySpacedSymmetricWave() {
+    var frame = VoiceMotion.Frame()
+    frame.levels = Array(repeating: 0.75, count: frame.levels.count)
+    let wave = VoiceWaveform(frame: frame)
+    let bars = frame.levels.indices.map { wave.bar($0).boundingRect }
+    for (left, right) in zip(bars, bars.reversed()) {
+      #expect(abs(left.midX + right.midX) < 0.001)
+      #expect(abs(left.height - right.height) < 0.001)
+    }
+    for (a, b) in zip(bars, bars.dropFirst()) {
+      #expect(abs(b.midX - a.midX - 9) < 0.001)
+    }
+    #expect(bars[0].height < bars[1].height && bars[1].height < bars[2].height)
+  }
+
+  @Test func closingLeavesTwoEvenlySizedMarksWithSpaceBetweenThem() throws {
+    var frame = VoiceMotion.Frame()
+    frame.fold = 1
+    let wave = VoiceWaveform(frame: frame)
+    let marks = frame.levels.indices.map { wave.bar($0) }.filter { !$0.isEmpty }
+    try #require(marks.count == 2)
+    let left = marks[0].boundingRect
+    let right = marks[1].boundingRect
+    #expect(left.maxX < right.minX)
+    #expect(abs(left.width - right.width) < 0.001)
+    #expect(abs(left.height - right.height) < 0.001)
+    #expect(abs(left.midX + right.midX) < 0.001)
+  }
+}

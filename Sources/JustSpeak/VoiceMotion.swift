@@ -6,10 +6,10 @@ struct VoiceMotion {
   enum Mode { case listening, processing, empty, message }
 
   struct Frame: Equatable {
-    static let envelope = [0.38, 0.72, 1.0, 1.0, 0.72, 0.38]
+    static let barCount = 6
     static let step = 0.04
-    static let history = Double(envelope.count - 1) * step
-    var levels = Array(repeating: 0.0, count: envelope.count)
+    static let history = Double(barCount - 1) * step
+    var levels = Array(repeating: 0.0, count: barCount)
     var presence = 1.0
     var fold = 0.0
     var processingTime = 0.0
