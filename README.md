@@ -13,7 +13,7 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
   transcribes while you speak, so only the last words are left at release. The app stays at ~15 MB.
   Switch `asr.provider` to `local` for on-device [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) (int8) via
   sherpa-onnx instead (~1 GB while loaded, nothing leaves your Mac).
-- **Rewrite**: Inception Mercury 3 (`reasoning_effort: instant`) rewrites the whole passage into clear, concise
+- **Rewrite**: [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) (`reasoning_effort: minimal`) rewrites the whole passage into clear, concise
   text for a formal email or presentation, in the language you spoke: fillers, false starts and points you repeated
   while thinking aloud are cut, every fact and request is kept, and requests are never answered or carried out. Falls
   back to the raw transcript on any error.
@@ -28,7 +28,7 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
 ```sh
 brew install --cask jxu-dev-c/tap/just-speak
 mkdir -p ~/.config/just-speak    # API keys for transcription and rewrite; see "API keys" below
-printf 'OPENAI_API_KEY=sk-...\nINCEPTION_API_KEY=...\n' > ~/.config/just-speak/.env && chmod 600 ~/.config/just-speak/.env
+printf 'OPENAI_API_KEY=sk-...\nGEMINI_API_KEY=...\n' >> ~/.config/just-speak/.env && chmod 600 ~/.config/just-speak/.env
 open -a JustSpeak
 ```
 
@@ -50,13 +50,13 @@ Releases and `build-app.sh` sign with the same self-signed identity, so these gr
 
 - **OpenAI** (`OPENAI_API_KEY`), for transcription: create one at
   [platform.openai.com/api-keys](https://platform.openai.com/api-keys). Not needed with `asr.provider: "local"`.
-- **Inception** (`INCEPTION_API_KEY`), for the rewrite step: sign up at [Inception](https://www.inceptionlabs.ai)
-  and create one in their dashboard. Without a key, dictation still works: you get the raw transcript, and the menu bar
-  shows ⚠︎ "rewrite failed" (set `rewrite.enabled` to `false` to turn the rewrite step off instead).
+- **Google Gemini** (`GEMINI_API_KEY`) for rewriting. Create a key in [Google AI Studio](https://aistudio.google.com/apikey).
+  Without it, dictation inserts the raw transcript and the menu bar shows ⚠︎ "rewrite failed".
+  Set `rewrite.enabled` to `false` to disable rewriting.
 
 ```sh
 mkdir -p ~/.config/just-speak
-printf 'OPENAI_API_KEY=sk-...\nINCEPTION_API_KEY=...\n' > ~/.config/just-speak/.env
+printf 'OPENAI_API_KEY=sk-...\nGEMINI_API_KEY=...\n' >> ~/.config/just-speak/.env
 chmod 600 ~/.config/just-speak/.env
 just-speak rewrite "um so like hello"   # check: prints the cleaned-up text
 ```
@@ -65,6 +65,12 @@ Each key is looked up in this order: `asr.openai.apiKey` / `rewrite.apiKey` in `
 environment variable, then `~/.config/just-speak/.env`. Use the `.env` file for the app, since an app opened from
 Finder or `open` doesn't see variables exported in your shell profile. Keys are read at launch,
 so quit and reopen JustSpeak after changing them.
+
+**Upgrading from Mercury 3** — Add `GEMINI_API_KEY` to the existing `.env` and restart. Keep your OpenAI key.
+When the old endpoint, model and effort still have their original values and `rewrite.apiKey` is empty,
+the app switches to Gemini in memory. To migrate a custom setup, remove `rewrite.endpoint`, `rewrite.model`,
+`rewrite.reasoningEffort` and the old `rewrite.apiKey` from the file to inherit the new defaults.
+Custom endpoints use only an explicit `rewrite.apiKey`.
 
 ### Live typing
 
@@ -77,6 +83,11 @@ assumes the field still ends with what was typed, so typing or moving the cursor
 the result. Cancelling (Esc) keeps whatever streamed in. If you switch apps mid-dictation, nothing more is
 typed and the final text is left for "Copy Last Dictation". Set `output.stream` to `false` to insert only the
 final text at release. It needs `output.method: "type"`.
+
+With OpenAI live typing and Gemini, releasing the key on a sentence ending in punctuation starts
+the rewrite while OpenAI finalizes the transcript. Only an exact match reuses the result. A changed
+transcript can cost a second request. Set `rewrite.overlap` to `false` to send only final transcripts.
+The menu and history measure the remaining rewrite wait after transcription.
 
 ### Local speech model (optional)
 
@@ -97,8 +108,8 @@ scripts/build-app.sh --install   # build, sign, copy to /Applications, link /usr
 
 With `asr.provider: "openai"` (the default), the **audio** of each dictation is streamed to OpenAI's API
 while you hold the key; a recording with no speech in it is never committed. With `"local"`, audio never
-leaves your Mac. When `rewrite.enabled` is on (the default), the **transcript text** is sent to Inception's
-API for cleanup. Use `"local"` and set `rewrite.enabled` to `false` to stay fully offline. History stays on disk in
+leaves your Mac. When `rewrite.enabled` is on (the default), the **transcript text** is sent to Google's
+Gemini API for cleanup by default. Use `"local"` and set `rewrite.enabled` to `false` to stay fully offline. History stays on disk in
 `~/Library/Application Support/just-speak/history/` as plain JSON (owner-only permissions), and
 the log records only timings and sizes, never what you said.
 
@@ -106,7 +117,7 @@ the log records only timings and sizes, never what you said.
 
 - macOS 14+ on Apple Silicon (prebuilt sherpa-onnx libraries are arm64)
 - Xcode or the Swift 6 toolchain (building from source only)
-- An OpenAI API key for transcription and an [Inception](https://www.inceptionlabs.ai) API key for the rewrite step
+- An OpenAI API key for transcription and a [Gemini](https://aistudio.google.com/apikey) API key for the rewrite step
 - Local provider only: ~1.1 GB disk for the model, and `uv` or `python3` for its one-off conversion (`just-speak setup`)
 
 ## Numbers (M5)
@@ -117,11 +128,14 @@ OpenAI (`gpt-live-transcribe`, `delay: medium`):
 |---|---|
 | Footprint | ~15 MB idle and while dictating |
 | ASR at release | ~0.6–0.8 s, however long you spoke (text streams back during speech) |
-| Rewrite | ~0.3–0.5 s |
 | Cost | $0.017 per minute of audio |
 
 `delay` barely moves release latency (minimal…xhigh all measured ~0.5–0.7 s), so it defaults to the more
 accurate `medium`.
+
+Gemini 3.5 Flash-Lite took a median 0.52 s per complete rewrite (p90 0.61 s) across 48 requests
+with a warm connection and eight English, Chinese and mixed-language inputs, with and without vocabulary hints. Network and
+model load affect these timings. Overlap can reduce the wait after transcription.
 
 Local (Fun-ASR-Nano, 4 threads):
 
@@ -130,7 +144,6 @@ Local (Fun-ASR-Nano, 4 threads):
 | Idle (model unloaded) | ~15 MB, 0% CPU |
 | Model loaded | ~0.9–1.3 GB, loads in ~1.2 s (overlapped with your speech) |
 | ASR | ~0.07× real time — 10 s of speech ≈ 0.75 s |
-| Rewrite | ~0.3–0.5 s |
 | Long dictation | transcribed in pieces at your pauses while you keep talking; only the speech since your last pause is left at release, and none if you paused before letting go |
 
 The model is converted at install time so onnxruntime memory-maps its weights
@@ -180,7 +193,7 @@ just-speak config-path
 | | |
 |---|---|
 | `~/.config/just-speak/config.json` | settings |
-| `~/.config/just-speak/.env` | `OPENAI_API_KEY`, `INCEPTION_API_KEY` (if not in config) |
+| `~/.config/just-speak/.env` | `OPENAI_API_KEY`, `GEMINI_API_KEY` (if not in config) |
 | `~/Library/Application Support/just-speak/history/YYYY-MM.jsonl` | one JSON record per line (owner-only, 0600) |
 | `~/Library/Logs/just-speak.log` | timings and errors only — never transcript text |
 | `~/Library/Application Support/just-speak/models/` | `funasr-nano-int8-mmap/`, `silero_vad.onnx` (local provider) |

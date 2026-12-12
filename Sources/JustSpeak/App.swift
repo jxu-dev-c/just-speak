@@ -13,7 +13,7 @@ enum App {
   }
 }
 
-/// hotkey → record → OpenAI realtime transcription (or Fun-ASR-Nano) → Mercury rewrite → type into focused app → local history.
+/// hotkey → record → OpenAI realtime transcription (or Fun-ASR-Nano) → Gemini rewrite → type into focused app → local history.
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate {
   private enum State {
@@ -229,12 +229,18 @@ final class AppController: NSObject, NSApplicationDelegate {
       if config.feedback.pill { orb.showProcessing() }
     }
     let cfg = config.forApp(bundleID: app)
-    Task { await process(session, app: app, config: cfg, live: live) }
+    let client = rewriter.forConfig(cfg.rewrite)
+    Task { await process(session, app: app, config: cfg, live: live, client: client) }
   }
 
-  private func process(_ session: any Dictation, app: String?, config cfg: Config, live: LiveTyper?) async {
+  private func process(_ session: any Dictation, app: String?, config cfg: Config, live: LiveTyper?,
+                       client: Rewriter) async {
     defer { state = .idle }
     let total = Stopwatch()
+    let pending = session is CloudDictation ? live.flatMap {
+      client.startAtRelease($0.latestPartial, hotwords: cfg.hotwords, replacements: cfg.replacements)
+    } : nil
+    defer { pending?.cancel() }
     let result: DictationResult
     do {
       result = try await session.finish()
@@ -257,11 +263,16 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     var rewritten: String?
     var rewriteMs: Int?
+    var reused = false
     if cfg.rewrite.enabled && raw.count >= cfg.rewrite.minChars {
       let sw = Stopwatch()
       do {
-        rewritten = try await rewriter.forConfig(cfg.rewrite).rewrite(raw, hotwords: cfg.hotwords,
-                                                                      replacements: cfg.replacements)
+        if let early = try await pending?.result(for: raw) {
+          rewritten = early
+          reused = true
+        } else {
+          rewritten = try await client.rewrite(raw, hotwords: cfg.hotwords, replacements: cfg.replacements)
+        }
       } catch {
         // Never lose a dictation to the network: fall back to the raw transcript.
         Log.info("rewrite failed after \(sw.ms)ms: \(error)")
@@ -292,6 +303,7 @@ final class AppController: NSObject, NSApplicationDelegate {
       + "asr \(asrMs)ms" + (rewriteMs.map { " + rewrite \($0)ms" } ?? "") + " (total \(total.ms)ms)"
     Log.info("dictation audio=\(durationMs)ms asr=\(asrMs)ms rewrite=\(rewriteMs.map(String.init) ?? "-")ms "
       + "total=\(total.ms)ms asr.provider=\(cfg.asr.provider.rawValue) \(result.logDetail) chars=\(text.count) "
+      + "rewrite.overlap=\(pending == nil ? "off" : reused ? "hit" : "miss") "
       + (live.map { "stream=on partials=\($0.partials) del=\($0.deleted) replace=\(replaceMs ?? 0)ms " } ?? "")
       + "footprint=\(Int(ProcessStats.footprintMB))MB")
 

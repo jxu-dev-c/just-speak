@@ -39,8 +39,9 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
   @Test func requestBodyCarriesModelEffortAndTranscript() throws {
     let req = try makeRewriter().makeRequest(transcript: "um hello", hotwords: ["Mercury"])
     let body = try #require(JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
-    #expect(body["model"] as? String == "mercury-3")
-    #expect(body["reasoning_effort"] as? String == "instant")
+    #expect(req.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+    #expect(body["model"] as? String == "gemini-3.5-flash-lite")
+    #expect(body["reasoning_effort"] as? String == "minimal")
     #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer k")
     let messages = try #require(body["messages"] as? [[String: String]])
     #expect(messages.last == ["role": "user", "content": "<transcript>\num hello\n</transcript>"])
@@ -87,5 +88,43 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 
   @Test func missingKeyThrowsBeforeNetwork() async {
     await #expect(throws: RewriteError.self) { try await makeRewriter(apiKey: nil).rewrite("x", hotwords: []) }
+  }
+
+  @Test func incompleteResponsesCannotReplaceTheFullDictation() async {
+    for reason in ["length", "content_filter"] {
+      let data = Data(#"{"choices":[{"finish_reason":"\#(reason)","message":{"content":"Only half"}}]}"#.utf8)
+      StubProtocol.handler = { _ in (200, data, 0) }
+      await #expect(throws: RewriteError.self) { try await makeRewriter().rewrite("test", hotwords: []) }
+    }
+  }
+
+  @Test func onlyReuseAnExactTranscriptAtRelease() async throws {
+    StubProtocol.handler = { _ in (200, Self.completion("Send it Friday."), 0) }
+    let client = makeRewriter()
+    let input = "um send it Friday."
+    let pending = try #require(client.startAtRelease(input, hotwords: [], replacements: [:]))
+    #expect(try await pending.result(for: input) == "Send it Friday.")
+    #expect(try await pending.result(for: input + " Actually, Monday.") == nil)
+    #expect(try await pending.result(for: "um send it Friday?") == nil)
+  }
+
+  @Test func skipEarlyRequestsForIncompleteShortOrDisabledDictation() {
+    let client = makeRewriter()
+    #expect(client.startAtRelease("still talking", hotwords: [], replacements: [:]) == nil)
+    #expect(client.startAtRelease("hi!", hotwords: [], replacements: [:]) == nil)
+    var cfg = Config().rewrite
+    cfg.overlap = false
+    #expect(client.forConfig(cfg).startAtRelease("可以发给我吗？", hotwords: [], replacements: [:]) == nil)
+    cfg.overlap = true
+    cfg.enabled = false
+    #expect(client.forConfig(cfg).startAtRelease("可以发给我吗？", hotwords: [], replacements: [:]) == nil)
+  }
+
+  @Test func changedEndpointCannotReuseGoogleCredential() {
+    var config = Config().rewrite
+    config.endpoint = "https://example.org/chat/completions"
+    #expect(throws: RewriteError.self) {
+      try makeRewriter().forConfig(config).makeRequest(transcript: "test", hotwords: [])
+    }
   }
 }

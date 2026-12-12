@@ -17,6 +17,6 @@ If you redistribute a built `JustSpeak.app`, include this file (the build script
 
 ## Services
 
-The optional rewrite step calls the [Inception](https://www.inceptionlabs.ai) chat completions API
-(Mercury 3) with your own API key; its use is governed by Inception's terms of service. just-speak
-is not affiliated with Inception, FunAudioLLM, Alibaba, Xiaomi/k2-fsa, Microsoft or Silero.
+The optional rewrite step uses the [Google Gemini API](https://ai.google.dev/gemini-api/docs/openai)
+with your own API key by default. [Google’s Gemini API terms](https://ai.google.dev/gemini-api/terms) apply.
+just-speak is not affiliated with Google, FunAudioLLM, Alibaba, Xiaomi/k2-fsa, Microsoft or Silero.
