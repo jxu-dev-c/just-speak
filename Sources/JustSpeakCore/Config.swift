@@ -60,19 +60,32 @@ public struct Config: Codable, Equatable, Sendable {
       }
     }
 
+    static let geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    static let mercuryEndpoint = "https://api.inceptionlabs.ai/v1/chat/completions"
+
     public var enabled = true
-    public var endpoint = "https://api.inceptionlabs.ai/v1/chat/completions"
-    public var model = "mercury-3"
-    public var reasoningEffort = "instant"
+    public var endpoint = geminiEndpoint
+    public var model = "gemini-3.5-flash-lite"
+    public var reasoningEffort = "minimal"
+    /// Start a possible rewrite on release while waiting for the final cloud transcript.
+    public var overlap = true
     public var timeoutMs = 2500
     /// Transcripts shorter than this many characters are inserted as-is.
     public var minChars = 6
-    /// Empty = INCEPTION_API_KEY from the environment or ~/.config/just-speak/.env.
+    /// Empty = GEMINI_API_KEY from the environment or ~/.config/just-speak/.env.
     public var apiKey = ""
     /// nil = built-in prompt (see Rewriter.defaultSystemPrompt).
     public var systemPrompt: String? = nil
     /// Per-app rules keyed by bundle identifier, glob pattern ("com.jetbrains.*"), or app name ("Slack").
     public var appOverrides: [String: AppOverride] = [:]
+
+    var keyVariable: String? {
+      switch endpoint {
+      case Self.geminiEndpoint: "GEMINI_API_KEY"
+      case Self.mercuryEndpoint: "INCEPTION_API_KEY"
+      default: nil
+      }
+    }
   }
 
   public struct Output: Codable, Equatable, Sendable {
@@ -143,7 +156,6 @@ extension Config {
   /// Parse user JSON (JSON5 allowed: comments, trailing commas) deep-merged over the defaults,
   /// so a config file only needs the keys it changes.
   public static func decode(_ data: Data) throws -> Config {
-    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
     let user: Any
     do {
       user = try JSONSerialization.jsonObject(with: data, options: [.json5Allowed])
@@ -152,6 +164,16 @@ extension Config {
     }
     guard let userDict = user as? [String: Any] else { throw ConfigError.invalid("top level must be an object") }
     try validateJSONValue(userDict, path: [])
+    // Preserve partial Mercury configurations without mixing the two providers' defaults.
+    var base = Config()
+    if let r = userDict["rewrite"] as? [String: Any],
+       r["endpoint"] as? String == Rewrite.mercuryEndpoint ||
+       (r["endpoint"] == nil && (r["model"] as? String == "mercury-3" || r["reasoningEffort"] as? String == "instant")) {
+      base.rewrite.endpoint = Rewrite.mercuryEndpoint
+      base.rewrite.model = "mercury-3"
+      base.rewrite.reasoningEffort = "instant"
+    }
+    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as! [String: Any]
     let merged = deepMerge(defaults, userDict)
     do {
       return try JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: merged))
@@ -199,7 +221,19 @@ extension Config {
       try Config().prettyJSON().write(to: url, options: .atomic)
       return Config()
     }
-    return try decode(Data(contentsOf: url))
+    var config = try decode(Data(contentsOf: url))
+    // Older first-run files pinned all three defaults. Opt in by adding a Gemini key.
+    // Leave the file (including JSON5 comments), custom models and inline credentials alone.
+    let r = config.rewrite
+    let envFile = url.deletingLastPathComponent().appendingPathComponent(".env")
+    if r.endpoint == Rewrite.mercuryEndpoint, r.model == "mercury-3", r.reasoningEffort == "instant",
+       r.apiKey.isEmpty, Config().resolvedAPIKey(envFile: envFile) != nil {
+      let defaults = Rewrite()
+      config.rewrite.endpoint = defaults.endpoint
+      config.rewrite.model = defaults.model
+      config.rewrite.reasoningEffort = defaults.reasoningEffort
+    }
+    return config
   }
 
   public func prettyJSON() throws -> Data {
@@ -208,10 +242,10 @@ extension Config {
     return try enc.encode(self)
   }
 
-  /// rewrite.apiKey, then $INCEPTION_API_KEY, then INCEPTION_API_KEY in ~/.config/just-speak/.env.
+  /// Only use a provider's environment key for its own endpoint. Custom servers need an explicit key.
   public func resolvedAPIKey(env: [String: String] = ProcessInfo.processInfo.environment,
                              envFile: URL = Paths.envFile) -> String? {
-    Self.resolveKey("INCEPTION_API_KEY", override: rewrite.apiKey, env: env, envFile: envFile)
+    Self.resolveKey(rewrite.keyVariable, override: rewrite.apiKey, env: env, envFile: envFile)
   }
 
   /// asr.openai.apiKey, then $OPENAI_API_KEY, then OPENAI_API_KEY in ~/.config/just-speak/.env.
@@ -220,8 +254,9 @@ extension Config {
     Self.resolveKey("OPENAI_API_KEY", override: asr.openai.apiKey, env: env, envFile: envFile)
   }
 
-  private static func resolveKey(_ name: String, override: String, env: [String: String], envFile: URL) -> String? {
+  private static func resolveKey(_ name: String?, override: String, env: [String: String], envFile: URL) -> String? {
     if !override.isEmpty { return override }
+    guard let name else { return nil }
     if let k = env[name], !k.isEmpty { return k }
     guard let text = try? String(contentsOf: envFile, encoding: .utf8) else { return nil }
     for line in text.split(whereSeparator: \.isNewline) {

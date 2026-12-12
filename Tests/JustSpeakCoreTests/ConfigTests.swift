@@ -12,7 +12,7 @@ import Testing
     #expect(c.hotwords == ["Mercury"])
     #expect(c.asr.numThreads == 6)
     #expect(c.asr.itn == true)                      // sibling key keeps its default
-    #expect(c.rewrite.model == "mercury-3")
+    #expect(c.rewrite.model == "gemini-3.5-flash-lite")
   }
 
   @Test func asrDefaultsToOpenAIAndMergesNestedKeys() throws {
@@ -87,13 +87,13 @@ import Testing
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let envFile = dir.appendingPathComponent(".env")
-    try "# comment\nINCEPTION_API_KEY=\"from-file\"\n".write(to: envFile, atomically: true, encoding: .utf8)
+    try "# comment\nGEMINI_API_KEY=\"from-file\"\n".write(to: envFile, atomically: true, encoding: .utf8)
 
     var c = Config()
     #expect(c.resolvedAPIKey(env: [:], envFile: envFile) == "from-file")
-    #expect(c.resolvedAPIKey(env: ["INCEPTION_API_KEY": "from-env"], envFile: envFile) == "from-env")
+    #expect(c.resolvedAPIKey(env: ["GEMINI_API_KEY": "from-env"], envFile: envFile) == "from-env")
     c.rewrite.apiKey = "from-config"
-    #expect(c.resolvedAPIKey(env: ["INCEPTION_API_KEY": "from-env"], envFile: envFile) == "from-config")
+    #expect(c.resolvedAPIKey(env: ["GEMINI_API_KEY": "from-env"], envFile: envFile) == "from-config")
     #expect(Config().resolvedAPIKey(env: [:], envFile: dir.appendingPathComponent("missing")) == nil)
   }
 
@@ -102,13 +102,55 @@ import Testing
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let envFile = dir.appendingPathComponent(".env")
-    try "INCEPTION_API_KEY=inception\nOPENAI_API_KEY='from-file'\n".write(to: envFile, atomically: true, encoding: .utf8)
+    try "GEMINI_API_KEY=gemini\nOPENAI_API_KEY='from-file'\n".write(to: envFile, atomically: true, encoding: .utf8)
 
     var c = Config()
     #expect(c.resolvedOpenAIKey(env: [:], envFile: envFile) == "from-file")
     #expect(c.resolvedOpenAIKey(env: ["OPENAI_API_KEY": "from-env"], envFile: envFile) == "from-env")
     c.asr.openai.apiKey = "from-config"
     #expect(c.resolvedOpenAIKey(env: ["OPENAI_API_KEY": "from-env"], envFile: envFile) == "from-config")
-    #expect(c.resolvedAPIKey(env: [:], envFile: envFile) == "inception")
+    #expect(c.resolvedAPIKey(env: [:], envFile: envFile) == "gemini")
+  }
+
+  @Test func providerKeysStayOnTheirOwnEndpoint() throws {
+    let env = ["GEMINI_API_KEY": "google", "INCEPTION_API_KEY": "legacy"]
+    var c = try Config.decode(Data(#"{"rewrite":{"model":"mercury-3"}}"#.utf8))
+    #expect(c.rewrite.reasoningEffort == "instant")
+    #expect(c.resolvedAPIKey(env: env) == "legacy")
+    c.rewrite.endpoint = "https://generativelanguage.googleapis.com.example.org/chat/completions"
+    #expect(c.resolvedAPIKey(env: env) == nil)
+    c.rewrite.apiKey = "custom"
+    #expect(c.resolvedAPIKey(env: env) == "custom")
+    #expect(Config().resolvedAPIKey(env: ["INCEPTION_API_KEY": "legacy"], envFile: URL(filePath: "/dev/null")) == nil)
+  }
+
+  @Test func oldFirstRunConfigUsesGeminiKeyWithoutChangingOtherSettings() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("config.json")
+    try "GEMINI_API_KEY=test".write(to: dir.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+    var old = Config()
+    old.rewrite.endpoint = "https://api.inceptionlabs.ai/v1/chat/completions"
+    old.rewrite.model = "mercury-3"
+    old.rewrite.reasoningEffort = "instant"
+    old.rewrite.systemPrompt = "Keep my tone."
+    old.rewrite.enabled = false
+    old.rewrite.timeoutMs = 1234
+    try old.prettyJSON().write(to: file)
+    var expected = old
+    expected.rewrite.endpoint = Config().rewrite.endpoint
+    expected.rewrite.model = Config().rewrite.model
+    expected.rewrite.reasoningEffort = Config().rewrite.reasoningEffort
+    #expect(try Config.loadOrCreate(at: file) == expected)
+    #expect(try Data(contentsOf: file) == old.prettyJSON())
+
+    old.rewrite.apiKey = "private"
+    try old.prettyJSON().write(to: file)
+    #expect(try Config.loadOrCreate(at: file) == old)
+    old.rewrite.apiKey = ""
+    old.rewrite.model = "custom"
+    try old.prettyJSON().write(to: file)
+    #expect(try Config.loadOrCreate(at: file) == old)
   }
 }

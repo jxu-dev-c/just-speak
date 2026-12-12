@@ -21,6 +21,7 @@ final class LiveTyper {
   private var restoreSource: TISInputSource?
 
   private(set) var partials = 0
+  private(set) var latestPartial = ""
   var deleted: Int { tracker.deleted }
 
   init(config: Config.Output,
@@ -34,6 +35,7 @@ final class LiveTyper {
   /// The transcript so far (from `CloudDictation`'s `onPartial`).
   func show(_ partial: String) {
     guard !finishing else { return }
+    latestPartial = partial
     pending = partial
     if armed { drain() }
   }

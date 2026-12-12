@@ -42,9 +42,10 @@ cask "just-speak" do
     Download the speech model once (~1 GB):
       just-speak setup
 
-    For the rewrite step, add your Inception API key:
+    Add the OpenAI transcription key and Google Gemini rewrite key:
       mkdir -p ~/.config/just-speak
-      echo 'INCEPTION_API_KEY=...' > ~/.config/just-speak/.env && chmod 600 ~/.config/just-speak/.env
+      echo 'OPENAI_API_KEY=...' >> ~/.config/just-speak/.env
+      echo 'GEMINI_API_KEY=...' >> ~/.config/just-speak/.env && chmod 600 ~/.config/just-speak/.env
 
     Then open JustSpeak and grant Microphone and Accessibility when asked.
   EOS
