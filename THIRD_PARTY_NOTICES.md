@@ -17,6 +17,7 @@ If you redistribute a built `JustSpeak.app`, include this file (the build script
 
 ## Services
 
-The optional rewrite step uses the [Google Gemini API](https://ai.google.dev/gemini-api/docs/openai)
-with your own API key by default. [Google’s Gemini API terms](https://ai.google.dev/gemini-api/terms) apply.
+Gemini Live Only uses [Gemini Live transcription](https://aistudio.google.com/docs/live-api/live-transcribe).
+The optional separate rewrite step in the other modes uses the [Google Gemini API](https://ai.google.dev/gemini-api/docs/openai)
+by default. Both use your own API key. [Google’s Gemini API terms](https://ai.google.dev/gemini-api/terms) apply.
 just-speak is not affiliated with Google, FunAudioLLM, Alibaba, Xiaomi/k2-fsa, Microsoft or Silero.

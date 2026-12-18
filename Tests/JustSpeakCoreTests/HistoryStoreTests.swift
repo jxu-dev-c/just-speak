@@ -34,6 +34,20 @@ import Testing
     #expect(perms == 0o600)
   }
 
+  @Test func singlePassAndLegacyRecordsShareOneHistory() throws {
+    let store = HistoryStore(directory: dir)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    store.append(record("legacy"))
+    store.append(HistoryRecord(durationMs: 2000, raw: "Send it on Monday.", rewritten: nil,
+                               app: nil, asrMs: 330, rewriteMs: nil, geminiOutput: .smart))
+    store.flush()
+    let (records, bad) = try store.read()
+    #expect(bad == 0)
+    #expect(records.map(\.text) == ["legacy", "Send it on Monday."])
+    #expect(records.map(\.geminiOutput) == [nil, .smart])
+    #expect(records.last?.rewriteMs == nil && records.last?.rewritten == nil)
+  }
+
   @Test func corruptLinesAreCountedNotFatal() throws {
     let store = HistoryStore(directory: dir)
     defer { try? FileManager.default.removeItem(at: dir) }

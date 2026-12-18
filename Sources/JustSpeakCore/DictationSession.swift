@@ -1,6 +1,6 @@
 import Foundation
 
-/// One recording, from hotkey-down to transcript: local (`DictationSession`) or cloud (`CloudDictation`).
+/// One recording, from hotkey-down to the selected recognizer’s final text.
 public protocol Dictation: AnyObject, Sendable {
   /// Rate `feed` expects, in Hz (mono Float32 in [-1, 1]).
   var sampleRate: Int { get }
@@ -13,16 +13,20 @@ public protocol Dictation: AnyObject, Sendable {
 }
 
 public struct DictationResult: Sendable {
+  public enum GeminiOutput: String, Codable, Sendable { case smart, verbatim, recovered }
   /// Joined transcript; empty when no speech was detected.
   public var text: String
   public var durationMs: Int
+  /// Gemini Live produces a single text. A recovered verbatim result is not a successful rewrite.
+  public var geminiOutput: GeminiOutput?
   /// Provider-specific timing details for the log.
   public var logDetail: String
 
-  public init(text: String, durationMs: Int, logDetail: String) {
+  public init(text: String, durationMs: Int, logDetail: String, geminiOutput: GeminiOutput? = nil) {
     self.text = text
     self.durationMs = durationMs
     self.logDetail = logDetail
+    self.geminiOutput = geminiOutput
   }
 }
 

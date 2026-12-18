@@ -11,7 +11,7 @@ public struct Config: Codable, Equatable, Sendable {
   }
 
   public struct ASR: Codable, Equatable, Sendable {
-    public enum Provider: String, Codable, Sendable { case openai, local }
+    public enum Provider: String, Codable, Sendable, CaseIterable { case openai, gemini, local }
 
     /// OpenAI realtime transcription (see RealtimeTranscription.swift).
     public struct OpenAI: Codable, Equatable, Sendable {
@@ -31,9 +31,18 @@ public struct Config: Codable, Equatable, Sendable {
       public var retryModel = "gpt-transcribe"
     }
 
-    /// openai = stream audio to OpenAI; local = Fun-ASR-Nano on this Mac (needs `just-speak setup`).
+    /// Gemini Transcribe Live handles transcription and cleanup in one audio session.
+    public struct Gemini: Codable, Equatable, Sendable {
+      public var apiKey = ""
+      /// BCP-47 language hints. An empty list enables automatic detection and code-switching.
+      public var languages: [String] = []
+      /// Release through completion, including a possible same-model retry.
+      public var timeoutMs = 10_000
+    }
+
     public var provider = Provider.openai
     public var openai = OpenAI()
+    public var gemini = Gemini()
     // The keys below apply to the local provider only.
     public var modelDir = "~/Library/Application Support/just-speak/models/funasr-nano-int8-mmap"
     /// Silero VAD, used to split long dictation at pauses (see SpeechChunker).
@@ -60,7 +69,7 @@ public struct Config: Codable, Equatable, Sendable {
       }
     }
 
-    static let geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    public static let geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
     static let mercuryEndpoint = "https://api.inceptionlabs.ai/v1/chat/completions"
 
     public var enabled = true
@@ -96,8 +105,7 @@ public struct Config: Codable, Equatable, Sendable {
     public var switchToAsciiInputSource = true
     /// shiftReturn avoids sending a chat message halfway through; keep types a bare return.
     public var newlines = Newlines.shiftReturn
-    /// Type the transcript into the field while you speak (method type): word by word with openai, a phrase at
-    /// a time at your pauses with local. At release the rewritten text replaces it.
+    /// Type the recognizer's current hypothesis while speaking. The final text replaces it at release.
     public var stream = true
   }
 
@@ -254,6 +262,14 @@ extension Config {
     Self.resolveKey("OPENAI_API_KEY", override: asr.openai.apiKey, env: env, envFile: envFile)
   }
 
+  /// Never send another rewrite provider's inline credential to Google.
+  public func resolvedGeminiKey(env: [String: String] = ProcessInfo.processInfo.environment,
+                                envFile: URL = Paths.envFile) -> String? {
+    let googleKey = rewrite.endpoint == Rewrite.geminiEndpoint ? rewrite.apiKey : ""
+    let key = asr.gemini.apiKey.isEmpty ? googleKey : asr.gemini.apiKey
+    return Self.resolveKey("GEMINI_API_KEY", override: key, env: env, envFile: envFile)
+  }
+
   private static func resolveKey(_ name: String?, override: String, env: [String: String], envFile: URL) -> String? {
     if !override.isEmpty { return override }
     guard let name else { return nil }
@@ -267,5 +283,46 @@ extension Config {
       }
     }
     return nil
+  }
+}
+
+extension Config {
+  /// Only edit the provider in the on-disk file. A menu click must not pin defaults,
+  /// overwrite newer edits, or discard JSON5 comments and settings from newer versions.
+  public static func selectProvider(_ provider: ASR.Provider, at url: URL = Paths.configFile) throws {
+    let data = try Data(contentsOf: url)
+    let current = try decode(data)
+    guard current.asr.provider != provider else { return }
+    let source = String(decoding: data, as: UTF8.self)
+    guard var root = try JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any]
+    else { throw ConfigError.invalid("top level must be an object") }
+    var asr = root["asr"] as? [String: Any] ?? [:]
+    let value = "\"\(provider.rawValue)\""
+    let pattern: String
+    let replacement: String
+    if asr["provider"] != nil {
+      pattern = #"["'](?:gemini|openai|local)["']|\bnull\b"#
+      replacement = value
+    } else if root["asr"] is [String: Any] {
+      pattern = #"\{"#
+      replacement = "{\"provider\": \(value)" + (asr.isEmpty ? "" : ",")
+    } else {
+      pattern = root["asr"] == nil ? #"\{"# : #"\bnull\b"#
+      let object = "{\"provider\": \(value)}"
+      replacement = root["asr"] == nil ? "{\"asr\": \(object)" + (root.isEmpty ? "" : ",") : object
+    }
+    asr["provider"] = provider.rawValue
+    root["asr"] = asr
+    // Validate the whole document, so a match in a comment, string or unrelated object is harmless.
+    let regex = try NSRegularExpression(pattern: pattern)
+    for match in regex.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+      guard let range = Range(match.range, in: source) else { continue }
+      let edited = Data(source.replacingCharacters(in: range, with: replacement).utf8)
+      guard let parsed = try? JSONSerialization.jsonObject(with: edited, options: .json5Allowed) as? NSDictionary,
+            parsed.isEqual(to: root) else { continue }
+      try edited.write(to: url, options: .atomic)
+      return
+    }
+    throw ConfigError.invalid("could not update asr.provider without changing other settings")
   }
 }

@@ -154,3 +154,73 @@ import Testing
     #expect(try Config.loadOrCreate(at: file) == old)
   }
 }
+
+@Suite struct DictationModeConfigTests {
+  @Test func geminiModeUsesOnlyTheGoogleCredential() throws {
+    var cfg = try Config.decode(Data(#"{"asr":{"provider":"gemini","gemini":{"languages":["en-US","zh-CN"]}}}"#.utf8))
+    #expect(cfg.asr.provider == .gemini)
+    #expect(cfg.asr.gemini.timeoutMs == 10_000)
+    #expect(cfg.asr.gemini.languages == ["en-US", "zh-CN"])
+    let env = ["GEMINI_API_KEY": "google", "OPENAI_API_KEY": "other"]
+    #expect(cfg.resolvedGeminiKey(env: env) == "google")
+    cfg.rewrite.apiKey = "google-inline"
+    #expect(cfg.resolvedGeminiKey(env: env) == "google-inline")
+    cfg.rewrite.endpoint = "https://generativelanguage.googleapis.com.invalid/chat"
+    #expect(cfg.resolvedGeminiKey(env: env) == "google")
+    #expect(cfg.resolvedGeminiKey(env: ["OPENAI_API_KEY": "other"], envFile: URL(fileURLWithPath: "/dev/null")) == nil)
+    cfg.asr.gemini.apiKey = "live"
+    #expect(cfg.resolvedGeminiKey(env: env) == "live")
+    #expect(try Config.decode(cfg.prettyJSON()) == cfg)
+  }
+
+  @Test func changingModesPreservesJSON5AndBothSetsOfOptions() throws {
+    let original = """
+      // Example: { "provider": "openai" }
+      {
+        "extra": { "provider": "openai", "unknown": true },
+        "asr": {
+          "provider": "openai",
+          "openai": { "delay": "high", "apiKey": "test-ai" },
+          "gemini": { "languages": ["en-US"] },
+        },
+        "rewrite": { "systemPrompt": "Keep my tone." },
+      }
+      """
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data(original.utf8).write(to: file)
+    for provider in [Config.ASR.Provider.gemini, .local, .openai] {
+      try Config.selectProvider(provider, at: file)
+      let loaded = try Config.loadOrCreate(at: file)
+      #expect(loaded.asr.provider == provider)
+      #expect(loaded.asr.openai.delay == "high")
+      #expect(loaded.asr.gemini.languages == ["en-US"])
+      #expect(loaded.rewrite.systemPrompt == "Keep my tone.")
+    }
+    #expect(try String(contentsOf: file, encoding: .utf8) == original)
+  }
+
+  @Test func minimalAndNullSettingsCanBeUpdated() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    for json in ["{}", #"{"asr":{}}"#, #"{"asr":null}"#, #"{"asr":{"provider":null}}"#,
+                 #"{"custom": "openai", "asr": {"language": "中文"}}"#] {
+      try Data(json.utf8).write(to: file)
+      try Config.selectProvider(.gemini, at: file)
+      let saved = try Data(contentsOf: file)
+      _ = try JSONSerialization.jsonObject(with: saved)
+      var expected = try Config.decode(Data(json.utf8))
+      expected.asr.provider = .gemini
+      #expect(try Config.decode(saved) == expected)
+    }
+  }
+
+  @Test func selectingModeNeverOverwritesABrokenFile() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let bytes = Data("{unfinished".utf8)
+    try bytes.write(to: file)
+    #expect(throws: ConfigError.self) { try Config.selectProvider(.gemini, at: file) }
+    #expect(try Data(contentsOf: file) == bytes)
+  }
+}

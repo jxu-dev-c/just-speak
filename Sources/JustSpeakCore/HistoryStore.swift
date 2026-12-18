@@ -3,8 +3,10 @@ import Foundation
 public struct HistoryRecord: Codable, Equatable, Sendable {
   public var ts: Date
   public var durationMs: Int
+  /// The recognizer's final text. Gemini Live has no separate raw transcript in Smart mode.
   public var raw: String
-  /// nil when the rewrite was skipped or failed (the raw transcript was inserted).
+  public var geminiOutput: DictationResult.GeminiOutput?
+  /// Only populated for a successful separate rewrite.
   public var rewritten: String?
   /// Bundle id of the app the text was inserted into.
   public var app: String?
@@ -12,7 +14,7 @@ public struct HistoryRecord: Codable, Equatable, Sendable {
   public var rewriteMs: Int?
 
   public init(ts: Date = Date(), durationMs: Int, raw: String, rewritten: String?, app: String?,
-              asrMs: Int, rewriteMs: Int?) {
+              asrMs: Int, rewriteMs: Int?, geminiOutput: DictationResult.GeminiOutput? = nil) {
     self.ts = ts
     self.durationMs = durationMs
     self.raw = raw
@@ -20,6 +22,7 @@ public struct HistoryRecord: Codable, Equatable, Sendable {
     self.app = app
     self.asrMs = asrMs
     self.rewriteMs = rewriteMs
+    self.geminiOutput = geminiOutput
   }
 
   public var text: String { rewritten ?? raw }

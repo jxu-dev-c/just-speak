@@ -20,7 +20,8 @@
   },
 
   "asr": {
-    "provider": "openai",      // openai = stream audio to OpenAI; local = Fun-ASR-Nano on this Mac (run `just-speak setup`)
+    // Menu bar → Dictation Mode. Only the selected mode receives your audio.
+    "provider": "openai",      // openai = OpenAI + text rewrite, gemini = Gemini Live only, local = on-device ASR
     "openai": {
       "model": "gpt-live-transcribe",
       "delay": "medium",       // minimal | low | medium | high | xhigh — accuracy vs. how soon text streams back
@@ -31,7 +32,13 @@
       "retryModel": "gpt-transcribe",  // on failure, send the whole clip once more to this model; "" = no retry
     },
 
-    // local provider only
+    "gemini": {                // gemini-transcribe-live-1, no separate rewrite or cross-provider fallback
+      "languages": [],         // [] = auto, or BCP-47 hints such as ["zh-CN", "en-US"]
+      "apiKey": "",            // "" = default Google rewrite key or GEMINI_API_KEY
+      "timeoutMs": 10000,      // maximum wait after release, including verbatim recovery
+    },
+
+    // local provider only (run `just-speak setup`)
     "modelDir": "~/Library/Application Support/just-speak/models/funasr-nano-int8-mmap",
     "vadModel": "~/Library/Application Support/just-speak/models/silero_vad.onnx",  // splits long dictation at pauses
     "numThreads": 4,           // fastest on M-series; 2 is ~25% slower, 6 no faster
@@ -41,11 +48,12 @@
   },
 
   "rewrite": {
-    "enabled": true,
+    "enabled": true,           // Gemini Live uses Smart when on, Verbatim when off, including per-app overrides
+    // Text rewrite options below apply only to openai and local.
     "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     "model": "gemini-3.5-flash-lite",
     "reasoningEffort": "minimal",
-    "overlap": true,           // on release, let Gemini start while a complete live sentence is being finalized
+    "overlap": true,           // let Gemini start during OpenAI finalization, with or without live typing
     "timeoutMs": 2500,         // on timeout/error the raw transcript is inserted instead
     "minChars": 6,             // shorter transcripts skip the rewrite
     "apiKey": "",              // "" = GEMINI_API_KEY from env or ~/.config/just-speak/.env
@@ -62,8 +70,7 @@
                                // paste = ⌘V via a transient pasteboard entry, then restore
     "switchToAsciiInputSource": true,  // briefly switch away from Pinyin etc. while typing
     "newlines": "shiftReturn", // shiftReturn | keep | space — shiftReturn won't send chat messages early
-    "stream": true,            // method type: type the transcript as you speak (openai: word by word; local: a phrase
-                               // at a time, at your pauses), then swap in the rewritten text at release
+    "stream": true,            // method type: show interim text while speaking, then replace it with the final text
   },
 
   "feedback": {

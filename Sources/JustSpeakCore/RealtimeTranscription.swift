@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 public enum RealtimeError: Error, CustomStringConvertible, Sendable {
@@ -94,25 +93,27 @@ public final class OpenAITranscriber: Sendable {
   let config: Config.ASR.OpenAI
   let keywords: [String]
   private let apiKey: String?
-  /// One long-lived session so TLS is resumed between dictations.
-  private let session: URLSession
+  private let connect: @Sendable (URLRequest) -> any RealtimeTransport
 
-  public init(config: Config.ASR.OpenAI, hotwords: [String], apiKey: String?) {
+  public convenience init(config: Config.ASR.OpenAI, hotwords: [String], apiKey: String?) {
+    self.init(config: config, hotwords: hotwords, apiKey: apiKey, connect: RealtimeSocket.connectionPool())
+  }
+
+  init(config: Config.ASR.OpenAI, hotwords: [String], apiKey: String?,
+       connect: @escaping @Sendable (URLRequest) -> any RealtimeTransport) {
     self.config = config
     self.keywords = hotwords
     self.apiKey = apiKey
-    let c = URLSessionConfiguration.ephemeral
-    c.timeoutIntervalForRequest = 120  // idle time between socket messages, e.g. a long pause mid-dictation
-    c.waitsForConnectivity = false
-    session = URLSession(configuration: c)
+    self.connect = connect
   }
 
   /// Opens the connection right away, so the handshake overlaps the start of speech.
   /// `onPartial` gets the transcript so far (trimmed) after each delta, on a background queue.
-  public func makeSession(onPartial: (@Sendable (String) -> Void)? = nil) throws -> CloudDictation {
+  public func makeSession(onFinalizing: (@Sendable (String) -> Void)? = nil,
+                          onPartial: (@Sendable (String) -> Void)? = nil) throws -> CloudDictation {
     guard let apiKey, !apiKey.isEmpty else { throw RealtimeError.missingAPIKey }
     return CloudDictation(transcriber: self, socket: socket(apiKey: apiKey), model: config.model, streaming: true,
-                          onPartial: onPartial)
+                          onFinalizing: onFinalizing, onPartial: onPartial)
   }
 
   /// Transcribe a whole recording in a fresh session (the retry after a failed stream).
@@ -123,67 +124,10 @@ public final class OpenAITranscriber: Sendable {
     return try await d.finalTranscript(requireSpeech: false)
   }
 
-  private func socket(apiKey: String) -> RealtimeSocket {
+  private func socket(apiKey: String) -> any RealtimeTransport {
     var req = URLRequest(url: RealtimeProtocol.url)
     req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-    return RealtimeSocket(task: session.webSocketTask(with: req))
-  }
-}
-
-/// A WebSocket that delivers parsed events. Messages sent before the handshake completes are queued.
-final class RealtimeSocket: @unchecked Sendable {
-  private let task: URLSessionWebSocketTask
-  var onEvent: (@Sendable (Result<RealtimeProtocol.Event, RealtimeError>) -> Void)?
-
-  init(task: URLSessionWebSocketTask) {
-    self.task = task
-  }
-
-  deinit {
-    task.cancel(with: .goingAway, reason: nil)
-  }
-
-  func start() {
-    task.resume()
-    receive()
-  }
-
-  func send(_ message: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
-    task.send(.string(String(decoding: data, as: UTF8.self))) { [weak self] error in
-      if let error, let self { self.onEvent?(.failure(self.connectionError(error))) }
-    }
-  }
-
-  func close() {
-    onEvent = nil
-    task.cancel(with: .normalClosure, reason: nil)
-  }
-
-  private func receive() {
-    task.receive { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .success(.string(let s)):
-        self.onEvent?(.success(RealtimeProtocol.parse(s)))
-        self.receive()
-      case .success(.data(let d)):
-        self.onEvent?(.success(RealtimeProtocol.parse(String(decoding: d, as: UTF8.self))))
-        self.receive()
-      case .success:
-        self.receive()
-      case .failure(let error):
-        self.onEvent?(.failure(self.connectionError(error)))
-      }
-    }
-  }
-
-  /// A rejected handshake (bad key, no access) surfaces as a generic socket error; name the HTTP status instead.
-  private func connectionError(_ error: Error) -> RealtimeError {
-    if let http = task.response as? HTTPURLResponse, http.statusCode != 101 {
-      return .connection("HTTP \(http.statusCode)")
-    }
-    return .connection(error.localizedDescription)
+    return connect(req)
   }
 }
 
@@ -191,17 +135,12 @@ final class RealtimeSocket: @unchecked Sendable {
 /// so at release only committing the turn and the last words are left. The PCM is kept in memory
 /// (~2.9 MB per minute) for one retry of the whole clip if the stream fails.
 public final class CloudDictation: Dictation, @unchecked Sendable {
-  /// 20 ms frames louder than this count as speech; a recording with less than `minSpeechMs` of them is
-  /// treated as silence and never committed (no cost, no transcript invented from room noise).
-  static let speechRMS: Float = 0.003  // ≈ -50 dBFS
-  static let minSpeechMs = 250
-
   private let queue = DispatchQueue(label: "just-speak.cloud", qos: .userInitiated)
   private let transcriber: OpenAITranscriber
-  private let model: String
+  private let onFinalizing: (@Sendable (String) -> Void)?
   private let onPartial: (@Sendable (String) -> Void)?
   // Only touched on `queue`.
-  private var socket: RealtimeSocket?
+  private var socket: (any RealtimeTransport)?
   private var pcm = Data()
   private var speechSamples = 0
   private var itemID: String?
@@ -213,32 +152,24 @@ public final class CloudDictation: Dictation, @unchecked Sendable {
 
   public var sampleRate: Int { RealtimeProtocol.sampleRate }
 
-  init(transcriber: OpenAITranscriber, socket: RealtimeSocket, model: String, streaming: Bool,
-       onPartial: (@Sendable (String) -> Void)? = nil) {
+  init(transcriber: OpenAITranscriber, socket: any RealtimeTransport, model: String, streaming: Bool,
+       onFinalizing: (@Sendable (String) -> Void)? = nil, onPartial: (@Sendable (String) -> Void)? = nil) {
     self.transcriber = transcriber
-    self.model = model
     self.onPartial = onPartial
+    self.onFinalizing = onFinalizing
     self.socket = socket
-    socket.onEvent = { [weak self] event in
+    socket.start { [weak self] event in
       guard let self else { return }
-      self.queue.async { self.handle(event) }
+      let parsed = event.map(RealtimeProtocol.parse).mapError { RealtimeError.connection($0.message) }
+      self.queue.async { self.handle(parsed) }
     }
-    socket.start()
     socket.send(RealtimeProtocol.sessionUpdate(model: model, config: transcriber.config,
                                                keywords: transcriber.keywords, streaming: streaming))
   }
 
   public func feed(_ chunk: [Float]) {
     queue.async {
-      let frame = self.sampleRate / 50
-      chunk.withUnsafeBufferPointer { buf in
-        for start in stride(from: 0, to: buf.count, by: frame) {
-          let n = min(frame, buf.count - start)
-          var rms: Float = 0
-          vDSP_rmsqv(buf.baseAddress! + start, 1, &rms, vDSP_Length(n))
-          if rms > Self.speechRMS { self.speechSamples += n }
-        }
-      }
+      self.speechSamples += SpeechActivity.voicedSamples(chunk, sampleRate: self.sampleRate)
       self.sendLocked(RealtimeProtocol.pcm16(chunk))
     }
   }
@@ -289,7 +220,7 @@ public final class CloudDictation: Dictation, @unchecked Sendable {
   func finalTranscript(requireSpeech: Bool) async throws -> String {
     try await withCheckedThrowingContinuation { cont in
       queue.async {
-        if requireSpeech && self.speechSamples * 1000 / self.sampleRate < Self.minSpeechMs {
+        if requireSpeech && self.speechSamples * 1000 / self.sampleRate < SpeechActivity.minSpeechMs {
           self.closeLocked()
           return cont.resume(returning: "")
         }
@@ -299,8 +230,9 @@ public final class CloudDictation: Dictation, @unchecked Sendable {
         }
         self.waiter = cont
         self.socket?.send(["type": "input_audio_buffer.commit"])
-        self.queue.asyncAfter(deadline: .now() + .milliseconds(self.transcriber.config.timeoutMs)) {
-          self.resolveLocked(.failure(.timeout))
+        if !self.partial.isEmpty { self.onFinalizing?(self.partial.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        self.queue.asyncAfter(deadline: .now() + .milliseconds(self.transcriber.config.timeoutMs)) { [weak self] in
+          self?.resolveLocked(.failure(.timeout))
         }
       }
     }
@@ -312,6 +244,7 @@ public final class CloudDictation: Dictation, @unchecked Sendable {
   }
 
   private func handle(_ event: Result<RealtimeProtocol.Event, RealtimeError>) {
+    guard socket != nil else { return }
     switch event {
     case .failure(let error):
       fail(error)
@@ -323,9 +256,12 @@ public final class CloudDictation: Dictation, @unchecked Sendable {
     case .success(.delta(_, let text)):
       deltas += 1
       // one turn per session, so every delta belongs to it
-      guard let onPartial, !text.isEmpty else { return }
+      guard onPartial != nil || onFinalizing != nil, !text.isEmpty else { return }
       partial += text
-      onPartial(partial.trimmingCharacters(in: .whitespacesAndNewlines))
+      let current = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+      onPartial?(current)
+      // The last word and punctuation often arrive between commit and completion.
+      if waiter != nil { onFinalizing?(current) }
     case .success(.completed(let id, let text)):
       if id == itemID { resolveLocked(.success(text)) } else { finals[id] = text }
     case .success(.other):

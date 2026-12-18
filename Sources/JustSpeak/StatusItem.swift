@@ -15,6 +15,8 @@ final class StatusItem: NSObject, NSMenuDelegate {
     var launchAtLogin: () -> Bool
     var requestPermissions: () -> Void
     var missingPermissions: () -> [String]
+    var settings: () -> Config
+    var selectMode: (Config.ASR.Provider) -> Void
     var inputDevices: () -> [AudioInputDevice] = { [] }
     var selectedInputDevice: () -> String = { "" }
     var selectInputDevice: (String) -> Void = { _ in }
@@ -71,10 +73,13 @@ final class StatusItem: NSObject, NSMenuDelegate {
     if message != nil || lastSummary != nil { menu.addItem(.separator()) }
 
     menu.addItem(withTitle: "Copy Last Dictation", action: #selector(copyLast), keyEquivalent: "").target = self
+    menu.addItem(makeModeMenuItem())
     menu.addItem(makeMicrophoneMenuItem())
     menu.addItem(withTitle: "Open Config…", action: #selector(openConfig), keyEquivalent: ",").target = self
     menu.addItem(withTitle: "Reveal History Folder", action: #selector(revealHistory), keyEquivalent: "").target = self
-    menu.addItem(withTitle: "Unload Model", action: #selector(unloadModel), keyEquivalent: "").target = self
+    if actions.settings().asr.provider == .local {
+      menu.addItem(withTitle: "Unload Model", action: #selector(unloadModel), keyEquivalent: "").target = self
+    }
     let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
     login.target = self
     login.state = actions.launchAtLogin() ? .on : .off
@@ -100,6 +105,32 @@ final class StatusItem: NSObject, NSMenuDelegate {
   @objc private func unloadModel() { actions.unloadModel() }
   @objc private func toggleLogin() { actions.toggleLaunchAtLogin() }
   @objc private func requestPermissions() { actions.requestPermissions() }
+
+  private func makeModeMenuItem() -> NSMenuItem {
+    let root = NSMenuItem(title: "Dictation Mode", action: nil, keyEquivalent: "")
+    let sub = NSMenu(title: root.title)
+    let config = actions.settings()
+    let selected = config.asr.provider
+    let rewrite = config.rewrite.endpoint == Config.Rewrite.geminiEndpoint ? "Gemini" : "Rewrite"
+    for provider in Config.ASR.Provider.allCases {
+      let title = switch provider {
+      case .openai: config.rewrite.enabled ? "OpenAI + \(rewrite)" : "OpenAI Only"
+      case .gemini: "Gemini Live Only"
+      case .local: "Local Speech Model"
+      }
+      let item = sub.addItem(withTitle: title, action: #selector(selectMode(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = provider.rawValue
+      item.state = provider == selected ? .on : .off
+    }
+    root.submenu = sub
+    return root
+  }
+
+  @objc private func selectMode(_ sender: NSMenuItem) {
+    guard let name = sender.representedObject as? String, let mode = Config.ASR.Provider(rawValue: name) else { return }
+    actions.selectMode(mode)
+  }
 
   private func makeMicrophoneMenuItem() -> NSMenuItem {
     let root = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")

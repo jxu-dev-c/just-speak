@@ -128,3 +128,55 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
   }
 }
+
+extension RewriterTests {
+  private func pipeline(final: String, config: Config = Config()) -> DictationPipeline {
+    let socket = ScriptedSocket { socket, msg in
+      guard msg["type"] as? String == "input_audio_buffer.commit" else { return }
+      socket.emit(#"{"type":"input_audio_buffer.committed","item_id":"1"}"#)
+      socket.emit(#"{"type":"conversation.item.input_audio_transcription.delta","item_id":"1","delta":"um send it"}"#)
+      socket.emit(#"{"type":"conversation.item.input_audio_transcription.delta","item_id":"1","delta":" Friday."}"#)
+      socket.emit(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"1","transcript":"\#(final)"}"#)
+    }
+    let ai = OpenAITranscriber(config: config.asr.openai, hotwords: [], apiKey: "openai") { request in
+      #expect(request.url == RealtimeProtocol.url)
+      #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer openai")
+      #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == nil)
+      return socket
+    }
+    return DictationPipeline(config: config, engine: .openAI(ai, makeRewriter()))
+  }
+
+  @Test func twoStageUsesLastDeltasWithoutLiveTypingAndVerifiesTheFinal() async throws {
+    for (final, expected) in [("um send it Friday.", "hit"), ("um send it Friday?", "miss")] {
+      var cfg = Config()
+      cfg.output.stream = false
+      let pipeline = pipeline(final: final, config: cfg)
+      let session = try pipeline.makeSession()
+      StubProtocol.handler = { request in
+        #expect(request.url?.host == "generativelanguage.googleapis.com")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer k")
+        return (200, Self.completion("Edited."), 0)
+      }
+      session.feed([Float](repeating: 0.04, count: 12_000))
+      let result = try #require(try await pipeline.finish(session))
+      #expect(result.overlap == expected)
+      #expect(result.raw == final)
+      #expect(result.rewritten == "Edited.")
+      #expect(result.rewriteMs != nil)
+    }
+  }
+
+  @Test func twoStageStillSupportsFinalOnlyAndRawFallback() async throws {
+    var cfg = Config()
+    cfg.rewrite.overlap = false
+    let pipeline = pipeline(final: "actually send it Monday", config: cfg)
+    let session = try pipeline.makeSession()
+    StubProtocol.handler = { _ in (503, Data(), 0) }
+    session.feed([Float](repeating: 0.04, count: 12_000))
+    let result = try #require(try await pipeline.finish(session))
+    #expect(result.overlap == "off")
+    #expect(result.text == "actually send it Monday")
+    #expect(result.rewriteError != nil && result.rewritten == nil)
+  }
+}
