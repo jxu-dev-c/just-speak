@@ -22,7 +22,7 @@ final class AudioRecorder: @unchecked Sendable {
     await AVCaptureDevice.requestAccess(for: .audio)
   }
 
-  /// `sampleRate`: 16 kHz for the local model, 24 kHz for OpenAI.
+  /// `sampleRate`: 16 kHz for Gemini Live and local, 24 kHz for OpenAI.
   func start(sampleRate: Int, preferredDevice: String? = nil, onSamples: @escaping @Sendable ([Float]) -> Void) throws {
     if needsRebuild { rebuildEngine() }
     configureInputDevice(preferredDevice ?? self.preferredDevice)
@@ -35,7 +35,9 @@ final class AudioRecorder: @unchecked Sendable {
     }
     let ratio = target.sampleRate / format.sampleRate
     input.removeTap(onBus: 0)
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+    // A fixed 4096 frames would buffer a quarter second on a 16 kHz headset.
+    let frames = AVAudioFrameCount(min(4096, format.sampleRate / 10))
+    input.installTap(onBus: 0, bufferSize: frames, format: format) { buffer, _ in
       let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
       guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
       // the input block is invoked synchronously within convert(), never concurrently
@@ -62,9 +64,15 @@ final class AudioRecorder: @unchecked Sendable {
     }
   }
 
-  func stop() {
+  func stop() { stop {} }
+
+  /// Start finalizing the last buffer as soon as the tap is detached. Stopping the audio
+  /// hardware can block the main thread, especially when the input is a Bluetooth device.
+  func stop<T>(afterLastBuffer: () -> T) -> T {
     engine.inputNode.removeTap(onBus: 0)
+    let work = afterLastBuffer()
     engine.stop()
+    return work
   }
 
   /// Default input device changed (headset plugged in, AirPods connected): rebuild the engine so

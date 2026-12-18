@@ -7,7 +7,7 @@ enum CLI {
     usage: just-speak                     run the menu-bar app
            just-speak setup                  download the local speech model (~1 GB, once; asr.provider "local")
            just-speak history [--since 7d|2026-10-01] [--grep TEXT] [--raw] [--json]
-           just-speak transcribe [--provider openai|local] [--hotwords a,b] [--realtime]
+           just-speak transcribe [--provider openai|gemini|local] [--hotwords a,b] [--realtime]
                                  [--threads N] [--whole] FILE.wav...
            just-speak rewrite TEXT           (or text on stdin)
            just-speak config-path
@@ -138,7 +138,7 @@ enum CLI {
       switch a {
       case "--provider":
         guard let p = it.next().flatMap(Config.ASR.Provider.init(rawValue:)) else {
-          throw ConfigError.invalid("--provider takes openai or local")
+          throw ConfigError.invalid("--provider takes openai, gemini or local")
         }
         config.asr.provider = p
       case "--threads": config.asr.numThreads = Int(it.next() ?? "") ?? config.asr.numThreads
@@ -154,12 +154,15 @@ enum CLI {
       default: files.append(a)
       }
     }
-    if config.asr.provider == .openai {
-      let openAI = OpenAITranscriber(config: config.asr.openai, hotwords: config.hotwords,
-                                     apiKey: config.resolvedOpenAIKey())
+    if config.asr.provider != .local {
+      // The transcribe command has no second stage. Gemini cleanup is part of the audio session.
+      if config.asr.provider == .openai { config.rewrite.enabled = false }
+      let engine = DictationEngine(config: config)
       for f in files {
         guard let w = Wave.read(f) else { print("cannot read \(f)"); continue }
-        let session = try openAI.makeSession(onPartial: realtime ? printPartial(since: Stopwatch()) : nil)
+        let callback = realtime ? printPartial(since: Stopwatch()) : nil
+        let pipeline = DictationPipeline(config: config, engine: engine)
+        let session = try pipeline.makeSession(onPartial: callback)
         try await feed(Resample.linear(w.samples, from: w.sampleRate, to: session.sampleRate), to: session,
                        realtime: realtime)
         let t = Stopwatch()
@@ -212,9 +215,14 @@ enum CLI {
 
   private static func feed(_ samples: [Float], to session: any Dictation, realtime: Bool) async throws {
     let block = session.sampleRate / 10
+    let start = ContinuousClock.now
     for i in stride(from: 0, to: samples.count, by: block) {
-      session.feed(Array(samples[i..<min(i + block, samples.count)]))
-      if realtime { try await Task.sleep(for: .milliseconds(100)) }  // pace like a live mic
+      let end = min(i + block, samples.count)
+      if realtime {
+        let offset = Duration.nanoseconds(Int64(end) * 1_000_000_000 / Int64(session.sampleRate))
+        try await Task.sleep(until: start + offset, clock: .continuous)
+      }
+      session.feed(Array(samples[i..<end]))
     }
   }
 

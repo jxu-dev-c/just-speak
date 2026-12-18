@@ -9,16 +9,8 @@ Hold a key, speak, let go — your words appear, cleaned up, wherever the cursor
   <img src="docs/indicator-light.png" width="520" alt="Six rounded bars form a monochrome waveform with fine scanlines">
 </picture>
 
-- **Streaming ASR**: OpenAI [`gpt-live-transcribe`](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
-  transcribes while you speak, so only the last words are left at release. The app stays at ~15 MB.
-  Switch `asr.provider` to `local` for on-device [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) (int8) via
-  sherpa-onnx instead (~1 GB while loaded, nothing leaves your Mac).
-- **Rewrite**: [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) (`reasoning_effort: minimal`) rewrites the whole passage into clear, concise
-  text for a formal email or presentation, in the language you spoke: fillers, false starts and points you repeated
-  while thinking aloud are cut, every fact and request is kept, and requests are never answered or carried out. Falls
-  back to the raw transcript on any error.
-  Set `rewrite.systemPrompt` to use your own prompt instead, or configure `rewrite.appOverrides` (keyed by bundle ID,
-  glob pattern such as `"com.jetbrains.*"`, or app name) to customize `enabled`, `systemPrompt`, and `newlines` per app.
+- **Dictation Mode** in the menu bar lets you switch between one-pass Gemini Live, OpenAI transcription
+  with a separate rewrite, and on-device recognition. [Choose a mode](#dictation-modes).
 - **Clipboard untouched**: text is typed as synthetic Unicode keystrokes.
 - **Local history**: plain JSONL per month, readable with `jq`/`grep` or `just-speak history`.
 - **JSON config** with hot reload.
@@ -48,11 +40,10 @@ Releases and `build-app.sh` sign with the same self-signed identity, so these gr
 
 ### API keys
 
-- **OpenAI** (`OPENAI_API_KEY`), for transcription: create one at
-  [platform.openai.com/api-keys](https://platform.openai.com/api-keys). Not needed with `asr.provider: "local"`.
-- **Google Gemini** (`GEMINI_API_KEY`) for rewriting. Create a key in [Google AI Studio](https://aistudio.google.com/apikey).
-  Without it, dictation inserts the raw transcript and the menu bar shows ⚠︎ "rewrite failed".
-  Set `rewrite.enabled` to `false` to disable rewriting.
+- **OpenAI** (`OPENAI_API_KEY`) is only needed for OpenAI transcription. Create one at
+  [platform.openai.com/api-keys](https://platform.openai.com/api-keys).
+- **Google Gemini** (`GEMINI_API_KEY`) powers Gemini Live and the default text rewrite.
+  Create a key in [Google AI Studio](https://aistudio.google.com/apikey). It's the only key needed for Gemini Live Only.
 
 ```sh
 mkdir -p ~/.config/just-speak
@@ -61,8 +52,9 @@ chmod 600 ~/.config/just-speak/.env
 just-speak rewrite "um so like hello"   # check: prints the cleaned-up text
 ```
 
-Each key is looked up in this order: `asr.openai.apiKey` / `rewrite.apiKey` in `config.json`, then the
-environment variable, then `~/.config/just-speak/.env`. Use the `.env` file for the app, since an app opened from
+An inline key in `asr.openai.apiKey`, `asr.gemini.apiKey` or `rewrite.apiKey` takes priority over the
+environment variable, then `~/.config/just-speak/.env`. Gemini Live can reuse an inline rewrite key only
+when the endpoint is the default Google URL. Use the `.env` file for the app, since an app opened from
 Finder or `open` doesn't see variables exported in your shell profile. Keys are read at launch,
 so quit and reopen JustSpeak after changing them.
 
@@ -72,20 +64,51 @@ the app switches to Gemini in memory. To migrate a custom setup, remove `rewrite
 `rewrite.reasoningEffort` and the old `rewrite.apiKey` from the file to inherit the new defaults.
 Custom endpoints use only an explicit `rewrite.apiKey`.
 
+### Dictation modes
+
+Click the microphone in the menu bar and choose **Dictation Mode**. The selection is saved as
+`asr.provider` in `config.json` and applies to the next recording. Existing installations keep their choice.
+
+| Menu choice | `asr.provider` | What happens to your dictation |
+|---|---|---|
+| **OpenAI + Gemini** (default) | `openai` | [OpenAI streaming ASR](https://developers.openai.com/api/docs/models/gpt-live-transcribe) returns a transcript. [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) rewrites the text. History keeps both versions. |
+| **Gemini Live Only** | `gemini` | [Gemini Transcribe Live 1](https://aistudio.google.com/docs/live-api/live-transcribe#smart-transcription) streams audio and returns a single cleaned-up text. No OpenAI or separate rewrite request. |
+| **Local Speech Model** | `local` | [Fun-ASR-Nano](https://github.com/FunAudioLLM/Fun-ASR) transcribes on your Mac. Turn off text rewriting for fully offline use. |
+
+**Gemini Live Only** uses Smart transcription for punctuation, formatting and spoken corrections.
+Each press opens one stream and releasing the key ends the turn. Set
+`rewrite.enabled` to `false`, globally or per app, for Verbatim transcription on the same model.
+The other text rewrite options, including custom prompts and `minChars`, have no effect in this mode.
+Google limits a live session to [10 minutes](https://aistudio.google.com/docs/live-api/live-transcribe#limitations).
+
+Smart mode can interpret speech as an editing command. If the final text is less than a third of
+the latest interim, JustSpeak retries once in Verbatim mode on the same Gemini model.
+This can add latency and billable audio. History stores the one final text in `raw` and marks
+`geminiOutput` as `smart`, `verbatim` or `recovered`. It never saves an interim as a raw transcript.
+An unavailable Gemini connection or key produces a warning without switching providers.
+
+**OpenAI and local** support a separate rewrite. The default prompt condenses repetition and false
+starts while preserving questions, facts and requests. Set `rewrite.systemPrompt` for your own editing
+or summary instructions. Use `rewrite.appOverrides` (keyed by bundle ID, glob such as `"com.jetbrains.*"`,
+or app name) to change `enabled`, `systemPrompt` or `newlines` per app. On rewrite failure the app
+inserts the transcript and shows a warning. Disable rewriting for transcription alone.
+
 ### Live typing
 
-The transcript is typed into the field while you speak. With `openai` (the default) the first words show up
-~1 s in, then word by word. With `local`, text shows up a phrase at a time: whenever you pause, what you've
+The transcript is typed into the field while you speak. With `openai` the first words show up
+~1 s in, then word by word. Gemini Live updates the text as it refines its guess.
+With `local`, text shows up a phrase at a time: whenever you pause, what you've
 said is transcribed (~75 ms per second of new audio) and typed, so nothing appears while you talk
-without a pause. Either way, when you let go the rewritten text replaces it. Only the part that changed is
+without a pause. When you let go the final text replaces it. Only the part that changed is
 deleted and retyped, and text that was already in the field is left alone. To keep this simple, the swap
 assumes the field still ends with what was typed, so typing or moving the cursor before it lands can garble
 the result. Cancelling (Esc) keeps whatever streamed in. If you switch apps mid-dictation, nothing more is
 typed and the final text is left for "Copy Last Dictation". Set `output.stream` to `false` to insert only the
 final text at release. It needs `output.method: "type"`.
 
-With OpenAI live typing and Gemini, releasing the key on a sentence ending in punctuation starts
-the rewrite while OpenAI finalizes the transcript. Only an exact match reuses the result. A changed
+With OpenAI and the default Gemini rewrite endpoint, the first complete sentence ending available
+at or after release can start the rewrite while OpenAI finalizes the transcript. This also works
+with live typing off. Only an exact match reuses the result. A changed
 transcript can cost a second request. Set `rewrite.overlap` to `false` to send only final transcripts.
 The menu and history measure the remaining rewrite wait after transcription.
 
@@ -106,10 +129,11 @@ scripts/build-app.sh --install   # build, sign, copy to /Applications, link /usr
 
 ## Privacy
 
-With `asr.provider: "openai"` (the default), the **audio** of each dictation is streamed to OpenAI's API
-while you hold the key; a recording with no speech in it is never committed. With `"local"`, audio never
-leaves your Mac. When `rewrite.enabled` is on (the default), the **transcript text** is sent to Google's
-Gemini API for cleanup by default. Use `"local"` and set `rewrite.enabled` to `false` to stay fully offline. History stays on disk in
+Cloud recognition streams audio and vocabulary hints to the selected provider while you hold the key.
+Gemini Live sends them only to Google. OpenAI mode sends them to OpenAI. With `local`, audio stays on your Mac.
+When text rewriting is enabled for OpenAI or local recognition, the transcript, hotwords and replacements
+go to the configured rewrite endpoint (Google by default). Use `local` and set `rewrite.enabled` to
+`false` to stay fully offline. History stays on disk in
 `~/Library/Application Support/just-speak/history/` as plain JSON (owner-only permissions), and
 the log records only timings and sizes, never what you said.
 
@@ -117,7 +141,7 @@ the log records only timings and sizes, never what you said.
 
 - macOS 14+ on Apple Silicon (prebuilt sherpa-onnx libraries are arm64)
 - Xcode or the Swift 6 toolchain (building from source only)
-- An OpenAI API key for transcription and a [Gemini](https://aistudio.google.com/apikey) API key for the rewrite step
+- [API keys](#api-keys) for the services used by your selected mode
 - Local provider only: ~1.1 GB disk for the model, and `uv` or `python3` for its one-off conversion (`just-speak setup`)
 
 ## Numbers (M5)
@@ -186,10 +210,11 @@ Config: `~/.config/just-speak/config.json` — see [`config.example.json`](confi
 
 ```sh
 just-speak history --since 7d          # print (add --raw for the pre-rewrite text, --json, --grep)
-just-speak transcribe a.wav b.wav      # ASR only (same path as the app), with timings; --provider openai|local
+just-speak transcribe a.wav b.wav      # recognition only, with timings; --provider openai|gemini|local
                                        #   --realtime: feed at speaking pace (true release latency; prints what
                                        #   live typing would show to stderr); --whole: one pass (local)
-just-speak rewrite "um so like hello"  # rewrite only
+just-speak transcribe --provider gemini --realtime a.wav  # Smart or Verbatim according to rewrite.enabled
+just-speak rewrite "um so like hello"  # explicitly call the configured text rewriter
 just-speak config-path
 ```
 
@@ -209,6 +234,23 @@ just-speak config-path
 swift build && swift test
 swift run just-speak transcribe ~/Library/Application\ Support/just-speak/models/funasr-nano-int8-mmap/test_wavs/far_3.wav
 ```
+
+### Measuring release latency
+
+The optional test below uses live, billable APIs and the macOS Samantha and Tingting voices. It runs
+the production pipeline with default settings, synthetic audio and no user hotwords or prompts.
+It sends 100 ms blocks at speaking pace and releases immediately after the last audible sample.
+
+```sh
+JUST_SPEAK_LATENCY=gemini swift test -c release --filter DictationLatencyTests
+JUST_SPEAK_LATENCY=openai swift test -c release --filter DictationLatencyTests
+```
+
+The interval ends when the complete text is ready, before insertion. The test checks names, dates,
+numbers, corrections and negations. A fallback or a failed fact check counts as a miss even if fast.
+Set `JUST_SPEAK_LATENCY_WAVS` to a comma-separated list to upload your own WAVs in place of the
+synthetic cases. Custom recordings need manual quality review. In the app log, `ready` measures
+key-up to final text and `total` includes insertion.
 
 ### Releasing
 

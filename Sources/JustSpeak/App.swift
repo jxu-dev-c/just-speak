@@ -13,12 +13,12 @@ enum App {
   }
 }
 
-/// hotkey → record → OpenAI realtime transcription (or Fun-ASR-Nano) → Gemini rewrite → type into focused app → local history.
+/// Hotkey → record → selected dictation mode → type into focused app → local history.
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate {
   private enum State {
     case idle
-    case recording(startedAt: Date, app: String?)
+    case recording(startedAt: Date, app: String?, pipeline: DictationPipeline)
     case processing
   }
 
@@ -28,9 +28,7 @@ final class AppController: NSObject, NSApplicationDelegate {
   /// Types the transcript while the user speaks (`output.stream`); nil otherwise.
   private var live: LiveTyper?
   private let recorder = AudioRecorder()
-  private var transcriber: Transcriber!
-  private var openAI: OpenAITranscriber!
-  private var rewriter: Rewriter!
+  private var engine: DictationEngine?
   private var history: HistoryStore?
   private var hotkey: HotkeyMonitor!
   private var status: StatusItem!
@@ -48,11 +46,13 @@ final class AppController: NSObject, NSApplicationDelegate {
       openConfig: { NSWorkspace.shared.open(Paths.configFile) },
       revealHistory: { [weak self] in self?.revealHistory() },
       copyLast: { [weak self] in self?.copyLast() },
-      unloadModel: { [weak self] in self?.transcriber.unload() },
+      unloadModel: { [weak self] in if case .local(let model, _) = self?.engine { model.unload() } },
       toggleLaunchAtLogin: { Self.toggleLaunchAtLogin() },
       launchAtLogin: { SMAppService.mainApp.status == .enabled },
       requestPermissions: { [weak self] in self?.requestPermissions(openSettings: true) },
       missingPermissions: { [weak self] in self?.missingPermissions().map(\.rawValue) ?? [] },
+      settings: { [weak self] in self?.config ?? Config() },
+      selectMode: { [weak self] in self?.selectMode($0) },
       inputDevices: { AudioRecorder.inputDevices() },
       selectedInputDevice: { [weak self] in self?.config.audio.inputDevice ?? "" },
       selectInputDevice: { [weak self] uid in self?.selectInputDevice(uid) }
@@ -60,12 +60,11 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     do {
       config = try Config.loadOrCreate()
+      engine = DictationEngine(config: config)
     } catch {
-      status.set(.warning, message: "\(error) — using defaults")
+      // A broken settings file must never route a Gemini or local recording to OpenAI.
+      status.set(.warning, message: "\(error) — dictation paused")
     }
-    transcriber = Transcriber(spec: modelSpec(config), unloadAfterIdleMinutes: config.asr.unloadAfterIdleMinutes)
-    openAI = makeOpenAI(config)
-    rewriter = Rewriter(config: config.rewrite, apiKey: config.resolvedAPIKey())
     hotkey = HotkeyMonitor(key: config.hotkey.key)
     hotkey.onEvent = { [weak self] in self?.handle($0) }
     setUpHistory()
@@ -95,7 +94,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     case (.hold, .pressed, .idle), (.toggle, .pressed, .idle):
       stoppingToggle = false
       beginRecording()
-    case (.hold, .released, .recording(let startedAt, _)):
+    case (.hold, .released, .recording(let startedAt, _, _)):
       if Date().timeIntervalSince(startedAt) * 1000 < Double(config.hotkey.minHoldMs) {
         cancelRecording()
       } else {
@@ -117,25 +116,21 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
   }
 
-  private func makeDictation(onPartial: (@Sendable (String) -> Void)?) throws -> any Dictation {
-    switch config.asr.provider {
-    case .openai:
-      return try openAI.makeSession(onPartial: onPartial)
-    case .local:
-      return DictationSession(
-        transcriber: transcriber, vadModel: config.vadModelURL,
-        options: DecodeOptions(hotwords: config.hotwords, language: config.asr.language, itn: config.asr.itn),
-        onPartial: onPartial)
-    }
-  }
-
-  /// Live typing: word by word with OpenAI, a phrase at a time at your pauses with the local model.
+  /// Live typing shows snapshots from the active recognizer.
   /// It needs synthetic keystrokes (`paste`/`ax` are for apps where typing misbehaves).
   private var streams: Bool {
     config.output.stream && config.output.method == .type && Inserter.hasAccessibility
   }
 
   private func beginRecording() {
+    guard let engine else {
+      status.set(.warning, message: "Fix config.json to resume dictation")
+      return
+    }
+    let target = NSWorkspace.shared.frontmostApplication
+    let app = target?.bundleIdentifier
+    let config = self.config.forApp(bundleID: app, appName: target?.localizedName)
+    let pipeline = DictationPipeline(config: config, engine: engine)
     let feedback = config.feedback
     let session: any Dictation
     let delay = config.hotkey.minHoldMs
@@ -150,7 +145,7 @@ final class AppController: NSObject, NSApplicationDelegate {
       }
     }
     do {
-      session = try makeDictation(onPartial: onPartial)
+      session = try pipeline.makeSession(onPartial: onPartial)
     } catch {
       status.set(.warning, message: "\(error)")
       // Only for a held press: a tap of the modifier (⌥←) shouldn't flash an error.
@@ -178,19 +173,18 @@ final class AppController: NSObject, NSApplicationDelegate {
     self.session = session
     self.live = live
     Log.info("recording started")
-    state = .recording(startedAt: Date(), app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    state = .recording(startedAt: Date(), app: app, pipeline: pipeline)
     status.set(.recording)
     // Once the press has clearly become a dictation (not a stray tap of the modifier): give feedback,
     // and load the local model and open the rewrite connection while the user is still talking.
-    // (The OpenAI socket is already connecting: a stray tap only costs a handshake.)
+    // Cloud sockets start connecting immediately.
     let work = DispatchWorkItem { [weak self] in
       guard let self, case .recording = self.state, !self.announced else { return }
       self.announced = true
       self.live?.arm()
       self.playSound(self.config.feedback.startSound)
       if self.config.feedback.pill { self.indicator.showListening() }
-      if self.config.asr.provider == .local { self.transcriber.preload() }
-      if self.config.rewrite.enabled { self.rewriter.warmUp() }
+      pipeline.warmUp()
     }
     preloadWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
@@ -205,6 +199,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
   private func cancelRecording() {
     preloadWork?.cancel()
+    preloadWork = nil
     recorder.stop()
     session?.cancel()
     session = nil
@@ -217,9 +212,13 @@ final class AppController: NSObject, NSApplicationDelegate {
   }
 
   private func finishRecording() {
-    guard case .recording(_, let app) = state, let session else { return }
+    guard case .recording(_, let app, let pipeline) = state, let session else { return }
+    let release = Stopwatch()
     preloadWork?.cancel()
-    recorder.stop()
+    preloadWork = nil
+    let work = recorder.stop {
+      Task.detached(priority: .userInitiated) { try await pipeline.finish(session, since: release) }
+    }
     self.session = nil
     let live = self.live
     self.live = nil
@@ -229,22 +228,15 @@ final class AppController: NSObject, NSApplicationDelegate {
       playSound(config.feedback.stopSound)
       if config.feedback.pill { indicator.showProcessing() }
     }
-    let cfg = config.forApp(bundleID: app)
-    let client = rewriter.forConfig(cfg.rewrite)
-    Task { await process(session, app: app, config: cfg, live: live, client: client) }
+    Task { await process(work, app: app, config: pipeline.config, live: live, release: release) }
   }
 
-  private func process(_ session: any Dictation, app: String?, config cfg: Config, live: LiveTyper?,
-                       client: Rewriter) async {
+  private func process(_ work: Task<DictationPipeline.Result?, Error>, app: String?, config cfg: Config,
+                       live: LiveTyper?, release total: Stopwatch) async {
     defer { state = .idle }
-    let total = Stopwatch()
-    let pending = session is CloudDictation ? live.flatMap {
-      client.startAtRelease($0.latestPartial, hotwords: cfg.hotwords, replacements: cfg.replacements)
-    } : nil
-    defer { pending?.cancel() }
-    let result: DictationResult
+    let result: DictationPipeline.Result?
     do {
-      result = try await session.finish()
+      result = try await work.value
     } catch {
       await live?.stop()  // keep any streamed text: better than losing the dictation
       Log.info("asr failed: \(error)")
@@ -252,36 +244,21 @@ final class AppController: NSObject, NSApplicationDelegate {
       if cfg.feedback.pill { indicator.showMessage("Transcription failed: \(error)") }
       return
     }
-    let asrMs = total.ms  // only what was left at release; the rest was transcribed during speech
-    let raw = TextReplacements.apply(result.text, replacements: cfg.replacements)
-    let durationMs = result.durationMs
-    guard durationMs >= 300, !raw.isEmpty else {  // too short, or VAD heard no speech
+    guard let result else {
       await live?.stop()
       status.set(.idle)
       if cfg.feedback.pill { indicator.showNoSpeech() }
       return
     }
 
-    var rewritten: String?
-    var rewriteMs: Int?
-    var reused = false
-    if cfg.rewrite.enabled && raw.count >= cfg.rewrite.minChars {
-      let sw = Stopwatch()
-      do {
-        if let early = try await pending?.result(for: raw) {
-          rewritten = early
-          reused = true
-        } else {
-          rewritten = try await client.rewrite(raw, hotwords: cfg.hotwords, replacements: cfg.replacements)
-        }
-      } catch {
-        // Never lose a dictation to the network: fall back to the raw transcript.
-        Log.info("rewrite failed after \(sw.ms)ms: \(error)")
-        status.set(.warning, message: "rewrite failed, inserted raw transcript")
-      }
-      rewriteMs = sw.ms
+    let durationMs = result.transcript.durationMs
+    let asrMs = result.asrMs
+    let rewriteMs = result.rewriteMs
+    if let error = result.rewriteError {
+      Log.info("rewrite failed after \(rewriteMs ?? 0)ms: \(error)")
+      status.set(.warning, message: "rewrite failed, inserted raw transcript")
     }
-    let text = TextReplacements.apply(rewritten ?? raw, replacements: cfg.replacements)
+    let text = result.text
     lastText = text
 
     var replaceMs: Int?
@@ -300,27 +277,26 @@ final class AppController: NSObject, NSApplicationDelegate {
       if cfg.feedback.pill { indicator.showMessage("Accessibility permission needed — use Copy Last Dictation") }
     }
     if status.phase != .warning { status.set(.idle) }
+    let stage = switch result.transcript.geminiOutput {
+    case .smart: "Gemini Smart"
+    case .verbatim: "Gemini Verbatim"
+    case .recovered: "Gemini Verbatim (recovered)"
+    case nil: "asr"
+    }
     status.lastSummary = "Last: \(String(format: "%.1f", Double(durationMs) / 1000))s audio → "
-      + "asr \(asrMs)ms" + (rewriteMs.map { " + rewrite \($0)ms" } ?? "") + " (total \(total.ms)ms)"
+      + "\(stage) \(asrMs)ms" + (rewriteMs.map { " + rewrite \($0)ms" } ?? "") + " (total \(total.ms)ms)"
     Log.info("dictation audio=\(durationMs)ms asr=\(asrMs)ms rewrite=\(rewriteMs.map(String.init) ?? "-")ms "
-      + "total=\(total.ms)ms asr.provider=\(cfg.asr.provider.rawValue) \(result.logDetail) chars=\(text.count) "
-      + "rewrite.overlap=\(pending == nil ? "off" : reused ? "hit" : "miss") "
+      + "ready=\(result.readyMs)ms total=\(total.ms)ms asr.provider=\(cfg.asr.provider.rawValue) "
+      + "\(result.transcript.logDetail) chars=\(text.count) "
+      + "rewrite.overlap=\(result.overlap) "
       + (live.map { "stream=on partials=\($0.partials) del=\($0.deleted) replace=\(replaceMs ?? 0)ms " } ?? "")
       + "footprint=\(Int(ProcessStats.footprintMB))MB")
 
-    history?.append(HistoryRecord(durationMs: durationMs, raw: raw, rewritten: rewritten, app: app,
-                                  asrMs: asrMs, rewriteMs: rewriteMs))
+    history?.append(HistoryRecord(durationMs: durationMs, raw: result.raw, rewritten: result.rewritten, app: app,
+                                  asrMs: asrMs, rewriteMs: rewriteMs, geminiOutput: result.transcript.geminiOutput))
   }
 
   // MARK: - Config
-
-  private func modelSpec(_ c: Config) -> Transcriber.ModelSpec {
-    .init(dir: c.modelDirURL, numThreads: c.asr.numThreads)
-  }
-
-  private func makeOpenAI(_ c: Config) -> OpenAITranscriber {
-    OpenAITranscriber(config: c.asr.openai, hotwords: c.hotwords, apiKey: c.resolvedOpenAIKey())
-  }
 
   private func reloadConfig() {
     let new: Config
@@ -334,16 +310,14 @@ final class AppController: NSObject, NSApplicationDelegate {
       status.set(.idle)
       status.message = nil
     }
-    guard new != config else { return }
+    guard new != config || engine == nil else { return }
     let old = config
     config = new
     if new.hotkey.key != old.hotkey.key { hotkey.setKey(new.hotkey.key) }
-    if new.asr != old.asr {
-      transcriber.update(spec: modelSpec(new), unloadAfterIdleMinutes: new.asr.unloadAfterIdleMinutes)
-      if new.asr.provider == .openai && old.asr.provider == .local { transcriber.unload() }
+    if engine == nil || new.asr != old.asr || new.hotwords != old.hotwords || new.rewrite != old.rewrite {
+      let sameModel = old.modelDirURL == new.modelDirURL && old.asr.numThreads == new.asr.numThreads
+      engine = DictationEngine(config: new, reusing: sameModel ? engine : nil)
     }
-    if new.asr.openai != old.asr.openai || new.hotwords != old.hotwords { openAI = makeOpenAI(new) }
-    if new.rewrite != old.rewrite { rewriter = Rewriter(config: new.rewrite, apiKey: new.resolvedAPIKey()) }
     if new.history != old.history { setUpHistory() }
     if new.audio != old.audio { recorder.preferredDevice = new.audio.inputDevice }
     Log.info("config reloaded")
@@ -429,9 +403,20 @@ final class AppController: NSObject, NSApplicationDelegate {
   }
 
   private func selectInputDevice(_ uid: String) {
+    guard engine != nil else { return }
     config.audio.inputDevice = uid
     recorder.preferredDevice = uid
     try? config.prettyJSON().write(to: Paths.configFile, options: .atomic)
+  }
+
+  private func selectMode(_ mode: Config.ASR.Provider) {
+    guard mode != config.asr.provider else { return }
+    do {
+      try Config.selectProvider(mode)
+      reloadConfig()
+    } catch {
+      status.set(.warning, message: "Could not save dictation mode: \(error)")
+    }
   }
 
   private static func toggleLaunchAtLogin() {
