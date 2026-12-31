@@ -203,6 +203,8 @@ Run `just-speak render-indicator docs` to regenerate the screenshots above.
 Menu bar icon: 🎤 idle · rose mic recording · ⋯ processing · ⚠︎ something needs attention (open the menu).
 Use the **Microphone** submenu (or set `audio.inputDevice` in `config.json`) to pin a specific input device such as the
 built-in microphone instead of a Bluetooth headset; when disconnected, it falls back to the macOS system default.
+Bluetooth headset microphones work, but macOS switches the headset to call quality while one is in use; pin the
+built-in microphone to keep music playing in full quality.
 
 Config: `~/.config/just-speak/config.json` — see [`config.example.json`](config.example.json).
 
